@@ -1,4 +1,4 @@
-"""SLICE-2 tests: Prompt guard (BR-5), entity normalization (BR-2), alerts (BR-3), and Q&A (BR-6)."""
+"""SLICE-2 tests: Prompt guard (BR-5), entity normalization (BR-2), alerts (BR-3), Q&A (BR-6)."""
 
 from datetime import UTC, datetime
 
