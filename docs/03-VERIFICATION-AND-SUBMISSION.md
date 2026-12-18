@@ -31,6 +31,6 @@ Deadline: **Sunday, 20 December 2026 at 01:58 AM IST**
 1. **Link 1 — Live Deployed Prototype URL**:
    - Deploy to Vercel (`npx vercel --prod` from repo root) or Render (`render.yaml` Blueprint) and verify `/api/health` + `/` return `HTTP 200` publicly.
 2. **Link 2 — Written Report (Google Doc / Public PDF, "Anyone with the link")**:
-   - Export/paste `REPORT.md` (with rendered Mermaid flowcharts) into a Google Doc or public PDF and set sharing to *"Anyone with the link can view"*.
+   - **READY**: https://docs.google.com/document/d/165yIcG_2O-ancB6sVXVL7oprWYURybTMd69I6Sf78As/edit?usp=sharing (imported from `REPORT.md` with rendered Mermaid diagrams, shared as *"Anyone with the link can view"*).
 3. **Link 3 — 5–8 Minute Screen Recording With Own-Voice Narration**:
    - Follow `docs/VOICEOVER-SCRIPT-6MIN.md` (~80% live demo + ~20% engineering process) and set video sharing to *"Anyone with the link can view"*.
