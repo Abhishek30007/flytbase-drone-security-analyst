@@ -604,10 +604,11 @@ class SecurityAnalystAgent:
         if alerts:
             lead_alert = max(alerts, key=lambda a: _SEVERITY_ORDER[a.severity])
             lead_msg = lead_alert.message.rstrip(".")
+            alert_noun = "alert" if len(alerts) == 1 else "alerts"
             raw = (
                 f"Across {len(frames)} patrol frames ({start_hhmm}-{end_hhmm} UTC) covering "
-                f"{zones_str}, the drone tracked {entities_str} and raised {len(alerts)} alerts "
-                f"peaking at {highest.value} ({lead_msg})."
+                f"{zones_str}, the drone tracked {entities_str} and raised {len(alerts)} "
+                f"{alert_noun} peaking at {highest.value} ({lead_msg})."
             )
         else:
             raw = (
