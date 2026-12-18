@@ -1,8 +1,7 @@
 """SLICE-3 tests: FastAPI endpoints and 3 built-in drone patrol scenarios (BR-1..BR-7)."""
 
-from fastapi.testclient import TestClient
-
 from app.main import create_app
+from fastapi.testclient import TestClient
 
 
 def test_br1_to_br7_simulate_midnight_preset_and_query_endpoints() -> None:
