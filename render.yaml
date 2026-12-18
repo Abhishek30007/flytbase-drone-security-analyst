@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: flytbase-drone-security-analyst
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: PYTHONPATH=backend uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: FLYTBASE_DB_PATH
+        value: /tmp/flytbase_security.db
+      - key: GEMINI_API_KEY
+        sync: false

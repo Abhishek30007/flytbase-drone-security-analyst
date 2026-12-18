@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FlytBase Agentic AI — Drone Security Analyst</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">FB</div>
+        <div>
+          <h1>FlytBase Drone Security Analyst</h1>
+          <p class="subtitle">Autonomous Telemetry + Frame Indexing &amp; Hybrid Agent SOC</p>
+        </div>
+      </div>
+
+      <div class="status-pills" aria-live="polite">
+        <span id="mode-pill" class="pill pill-info">Mode: Deterministic</span>
+        <span id="fts-pill" class="pill pill-ok">FTS5 Query: -- ms</span>
+        <span id="frames-pill" class="pill">Frames: 0</span>
+        <span id="alerts-pill" class="pill pill-warn">Alerts: 0</span>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Control Bar -->
+      <section class="card control-bar" aria-label="Patrol Scenario Controls">
+        <div class="control-row">
+          <div class="field-group">
+            <label for="scenario-select">Drone Patrol Preset</label>
+            <select id="scenario-select" name="scenario">
+              <option value="midnight_perimeter_intrusion">Midnight Perimeter Intrusion</option>
+              <option value="day_delivery_garage">Day Delivery &amp; Garage Patrol</option>
+              <option value="emergency_multi_zone">Multi-Zone Emergency Patrol</option>
+            </select>
+          </div>
+
+          <div class="btn-group">
+            <button id="simulate-btn" class="btn btn-primary" type="button">
+              Load &amp; Analyze Patrol
+            </button>
+            <button id="play-btn" class="btn btn-secondary" type="button">
+              Play Timeline
+            </button>
+            <button id="prev-btn" class="btn btn-ghost" type="button" aria-label="Previous Frame">
+              Prev
+            </button>
+            <button id="next-btn" class="btn btn-ghost" type="button" aria-label="Next Frame">
+              Next
+            </button>
+            <button id="toggle-ingest-btn" class="btn btn-outline" type="button">
+              + Custom Frame
+            </button>
+          </div>
+        </div>
+        <p id="scenario-desc" class="muted-text"></p>
+      </section>
+
+      <!-- Collapsible Custom Frame & Telemetry Ingest Form -->
+      <section id="ingest-panel" class="card hidden" aria-label="Custom Telemetry and Frame Ingest">
+        <div class="panel-header">
+          <h2>Ingest Custom Telemetry + Video Frame (BR-1 / BR-5)</h2>
+          <button id="inject-sample-btn" class="btn btn-ghost btn-sm" type="button">
+            Load Prompt-Injection Test Sample
+          </button>
+        </div>
+        <form id="ingest-form" class="ingest-grid" novalidate>
+          <div class="field-group">
+            <label for="ingest-frame-id">Frame ID</label>
+            <input id="ingest-frame-id" type="text" value="custom-frame-101" required />
+          </div>
+          <div class="field-group">
+            <label for="ingest-zone">Patrol Zone</label>
+            <input id="ingest-zone" type="text" value="Main Gate" required />
+          </div>
+          <div class="field-group">
+            <label for="ingest-timestamp">UTC Timestamp (ISO-8601)</label>
+            <input id="ingest-timestamp" type="text" value="2026-12-19T00:01:00Z" required />
+          </div>
+          <div class="field-group">
+            <label for="ingest-battery">Battery (%)</label>
+            <input id="ingest-battery" type="number" min="0" max="100" step="1" value="82" required />
+          </div>
+          <div class="field-group">
+            <label for="ingest-altitude">Altitude (m)</label>
+            <input id="ingest-altitude" type="number" min="0" max="500" step="0.5" value="24" required />
+          </div>
+          <div class="field-group field-span-2">
+            <label for="ingest-caption">Frame Caption (Untrusted VLM Output)</label>
+            <input
+              id="ingest-caption"
+              type="text"
+              value="Frame 101: unknown person loitering near main gate"
+              required
+            />
+          </div>
+          <div class="ingest-actions">
+            <button id="ingest-submit-btn" class="btn btn-primary" type="submit">
+              Ingest &amp; Evaluate Rules
+            </button>
+            <span id="ingest-feedback" class="feedback-text" aria-live="polite"></span>
+          </div>
+        </form>
+      </section>
+
+      <!-- Executive 1-Sentence Video Summary -->
+      <section class="card summary-banner" aria-label="Executive Video Summary">
+        <div class="panel-header">
+          <h2>1-Sentence Executive Patrol Summary (BR-6)</h2>
+          <div class="badge-row">
+            <span id="summary-severity-badge" class="severity-badge sev-low">LOW</span>
+            <span id="summary-steps-badge" class="pill">Steps: 0/4</span>
+          </div>
+        </div>
+        <p id="executive-summary" class="summary-text" aria-live="polite">
+          Loading patrol telemetry summary...
+        </p>
+        <div id="recommendations-list" class="recommendations-row"></div>
+      </section>
+
+      <!-- Main 3-Column Operations Grid -->
+      <div class="ops-grid">
+        <!-- Column 1: Tactical Telemetry Map & Active Frame -->
+        <section class="card" aria-label="Live Drone Telemetry and Sector Map">
+          <div class="panel-header">
+            <h2>Live Telemetry &amp; Sector Map</h2>
+            <span id="frame-counter" class="pill">Frame 0 / 0</span>
+          </div>
+
+          <div class="map-wrapper">
+            <svg
+              id="sector-map"
+              viewBox="0 0 420 260"
+              role="img"
+              aria-label="Campus perimeter drone sector map"
+            >
+              <rect x="4" y="4" width="412" height="252" rx="10" class="map-bg" />
+              <rect x="18" y="18" width="384" height="224" rx="6" class="perimeter-fence" />
+
+              <!-- Zone Nodes -->
+              <g class="zone-node" data-zone="North Perimeter" transform="translate(210,36)">
+                <circle r="10" />
+                <text y="22">North Perimeter</text>
+              </g>
+              <g class="zone-node" data-zone="Restricted Vault" transform="translate(95,95)">
+                <circle r="11" class="zone-restricted" />
+                <text y="23">Restricted Vault</text>
+              </g>
+              <g class="zone-node" data-zone="Loading Dock" transform="translate(320,90)">
+                <circle r="10" />
+                <text y="22">Loading Dock</text>
+              </g>
+              <g class="zone-node" data-zone="East Courtyard" transform="translate(335,165)">
+                <circle r="10" />
+                <text y="22">East Courtyard</text>
+              </g>
+              <g class="zone-node" data-zone="Substation" transform="translate(75,165)">
+                <circle r="11" class="zone-restricted" />
+                <text y="22">Substation</text>
+              </g>
+              <g class="zone-node" data-zone="Helipad" transform="translate(210,125)">
+                <circle r="10" />
+                <text y="22">Helipad</text>
+              </g>
+              <g class="zone-node" data-zone="Main Gate" transform="translate(210,215)">
+                <circle r="11" />
+                <text y="22">Main Gate</text>
+              </g>
+              <g class="zone-node" data-zone="South Garage" transform="translate(115,215)">
+                <circle r="10" />
+                <text y="22">South Garage</text>
+              </g>
+
+              <!-- Animated Drone Reticle -->
+              <g id="drone-marker" transform="translate(210,215)">
+                <circle r="18" class="drone-pulse" />
+                <circle r="7" class="drone-core" />
+                <line x1="-13" y1="0" x2="13" y2="0" class="drone-cross" />
+                <line x1="0" y1="-13" x2="0" y2="13" class="drone-cross" />
+              </g>
+            </svg>
+          </div>
+
+          <dl class="telemetry-stats">
+            <div>
+              <dt>Drone ID</dt>
+              <dd id="tel-drone">--</dd>
+            </div>
+            <div>
+              <dt>Active Zone</dt>
+              <dd id="tel-zone">--</dd>
+            </div>
+            <div>
+              <dt>Timestamp (UTC)</dt>
+              <dd id="tel-time">--</dd>
+            </div>
+            <div>
+              <dt>Coordinates</dt>
+              <dd id="tel-coords">--</dd>
+            </div>
+            <div>
+              <dt>Altitude</dt>
+              <dd id="tel-alt">--</dd>
+            </div>
+            <div>
+              <dt>Battery</dt>
+              <dd id="tel-batt">--</dd>
+            </div>
+          </dl>
+
+          <div class="active-frame-box">
+            <div class="panel-header">
+              <strong id="active-frame-id">No frame selected</strong>
+              <span id="active-frame-sev" class="severity-badge sev-low">LOW</span>
+            </div>
+            <p id="active-frame-caption" class="caption-text">
+              Select a patrol preset to view synchronized frames and telemetry.
+            </p>
+            <div id="active-frame-entities" class="chip-row"></div>
+            <div id="active-frame-notes" class="notes-list"></div>
+          </div>
+        </section>
+
+        <!-- Column 2: Security & Safety Alert Feed -->
+        <section class="card" aria-label="Security and Safety Alerts">
+          <div class="panel-header">
+            <h2>Alert Feed &amp; Actions (BR-3)</h2>
+            <div class="field-inline">
+              <label for="alert-severity-filter">Severity</label>
+              <select id="alert-severity-filter">
+                <option value="">ALL</option>
+                <option value="CRITICAL">CRITICAL</option>
+                <option value="HIGH">HIGH</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="LOW">LOW</option>
+              </select>
+            </div>
+          </div>
+          <div id="alerts-container" class="scroll-list" aria-live="polite"></div>
+        </section>
+
+        <!-- Column 3: FTS5 Frame Search + Follow-Up Analyst Q&A -->
+        <section class="card" aria-label="Frame Index Search and Analyst Q and A">
+          <div class="panel-header">
+            <h2>Frame Index Search (SQLite FTS5)</h2>
+            <span id="search-latency" class="pill pill-ok">-- ms</span>
+          </div>
+
+          <form id="search-form" class="search-row">
+            <div class="field-group grow">
+              <label for="search-input">Search Objects, Zones, or Natural Queries</label>
+              <input
+                id="search-input"
+                type="search"
+                placeholder='Try: "show all truck events" or "loitering"'
+              />
+            </div>
+            <button id="search-btn" class="btn btn-primary" type="submit">Search</button>
+          </form>
+
+          <div class="chip-row quick-chips">
+            <button class="chip-btn" type="button" data-query="">All Frames</button>
+            <button class="chip-btn" type="button" data-query="show all truck events">
+              Truck Events
+            </button>
+            <button class="chip-btn" type="button" data-query="loitering">Loitering</button>
+            <button class="chip-btn" type="button" data-query="blue Ford F150">Blue Ford F150</button>
+            <button class="chip-btn" type="button" data-query="vault">Restricted Vault</button>
+          </div>
+
+          <div id="frames-results" class="scroll-list compact-list"></div>
+
+          <hr class="divider" />
+
+          <div class="panel-header">
+            <h2>Security Analyst Follow-Up Q&amp;A (BR-5 / BR-6)</h2>
+            <span id="qa-meta" class="pill">Max Steps: 4</span>
+          </div>
+
+          <form id="qa-form" class="search-row">
+            <div class="field-group grow">
+              <label for="qa-input">Ask a grounded question about this patrol</label>
+              <input
+                id="qa-input"
+                type="text"
+                placeholder="What objects were in the video?"
+              />
+            </div>
+            <button id="qa-btn" class="btn btn-secondary" type="submit">Ask Agent</button>
+          </form>
+
+          <div class="chip-row quick-chips">
+            <button class="qa-chip-btn" type="button" data-question="What objects were in the video?">
+              What objects were in the video?
+            </button>
+            <button
+              class="qa-chip-btn"
+              type="button"
+              data-question="What are the highest risk alerts and recommended actions?"
+            >
+              Highest risk alerts?
+            </button>
+          </div>
+
+          <div id="qa-answer-box" class="qa-answer" aria-live="polite">
+            Ask a question to query the bounded Security Analyst Agent.
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>
