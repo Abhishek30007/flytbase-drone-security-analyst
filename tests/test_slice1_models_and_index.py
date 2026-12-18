@@ -1,10 +1,8 @@
 """SLICE-1 tests: Pydantic domain schemas (BR-1) and SQLite FTS5 frame index (BR-4)."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
-from pydantic import ValidationError
-
 from app.index import FrameIndex
 from app.models import (
     AlertEvent,
@@ -14,12 +12,13 @@ from app.models import (
     TelemetryEvent,
     VideoFrame,
 )
+from pydantic import ValidationError
 
 
 def test_br1_telemetry_and_frame_schema_validation() -> None:
     """BR-1: Valid telemetry and frame payloads pass strict Pydantic validation."""
     telemetry = TelemetryEvent(
-        timestamp=datetime(2026, 12, 19, 10, 15, 0, tzinfo=timezone.utc),
+        timestamp=datetime(2026, 12, 19, 10, 15, 0, tzinfo=UTC),
         zone="Main Gate",
         lat=37.421999,
         lon=-122.084057,
@@ -43,7 +42,7 @@ def test_br1_invalid_telemetry_rejected() -> None:
     """BR-1: Out-of-bounds coordinates, battery, or empty captions raise ValidationError."""
     with pytest.raises(ValidationError):
         TelemetryEvent(
-            timestamp=datetime(2026, 12, 19, 10, 15, 0, tzinfo=timezone.utc),
+            timestamp=datetime(2026, 12, 19, 10, 15, 0, tzinfo=UTC),
             zone="Main Gate",
             lat=99.5,  # invalid latitude > 90
             lon=-122.0,
@@ -53,7 +52,7 @@ def test_br1_invalid_telemetry_rejected() -> None:
 
     with pytest.raises(ValidationError):
         TelemetryEvent(
-            timestamp=datetime(2026, 12, 19, 10, 15, 0, tzinfo=timezone.utc),
+            timestamp=datetime(2026, 12, 19, 10, 15, 0, tzinfo=UTC),
             zone="Main Gate",
             lat=37.4,
             lon=-122.0,
@@ -64,7 +63,7 @@ def test_br1_invalid_telemetry_rejected() -> None:
     with pytest.raises(ValidationError):
         VideoFrame(
             frame_id="frame-002",
-            timestamp=datetime(2026, 12, 19, 10, 15, 0, tzinfo=timezone.utc),
+            timestamp=datetime(2026, 12, 19, 10, 15, 0, tzinfo=UTC),
             zone="",
             caption="   ",
         )
@@ -150,8 +149,8 @@ def test_br4_fts5_index_stores_and_queries_truck_events_under_50ms() -> None:
 
     # Time-window filter: only afternoon events
     afternoon = index.search_frames(
-        start_time=datetime(2026, 12, 19, 12, 0, 0, tzinfo=timezone.utc),
-        end_time=datetime(2026, 12, 19, 16, 0, 0, tzinfo=timezone.utc),
+        start_time=datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC),
+        end_time=datetime(2026, 12, 19, 16, 0, 0, tzinfo=UTC),
     )
     assert afternoon.query_ms < 50.0
     assert [item.frame_id for item in afternoon.frames] == ["frame-003"]
@@ -165,8 +164,8 @@ def test_br4_fts5_index_stores_and_queries_truck_events_under_50ms() -> None:
 def test_br4_alert_persistence_and_repeat_entity_count() -> None:
     """BR-4/BR-2: Persisted alerts and daily entity sighting counts query accurately."""
     index = FrameIndex(":memory:")
-    ts1 = datetime(2026, 12, 19, 8, 30, 0, tzinfo=timezone.utc)
-    ts2 = datetime(2026, 12, 19, 14, 15, 0, tzinfo=timezone.utc)
+    ts1 = datetime(2026, 12, 19, 8, 30, 0, tzinfo=UTC)
+    ts2 = datetime(2026, 12, 19, 14, 15, 0, tzinfo=UTC)
     entity = NormalizedEntity(
         raw_text="blue Ford F150",
         category="vehicle",
