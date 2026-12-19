@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.agent import SecurityAnalystAgent
@@ -23,8 +23,16 @@ from app.models import (
     IngestResult,
     SearchResult,
     SimulateRequest,
+    TelemetryEvent,
+    VideoFrame,
 )
 from app.scenarios import SCENARIOS
+from app.vision import (
+    active_vlm_provider,
+    extract_video_keyframes_cv2,
+    generate_demo_patrol_mp4,
+    get_opencv_version,
+)
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
 _STATIC_DIR = _BACKEND_DIR / "static"
@@ -42,17 +50,17 @@ def _resolve_db_path(explicit_path: str | None = None) -> str:
 
 
 def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
-    """Create and wire the FastAPI app with SQLite FTS5 index and Analyst Agent."""
+    """Create and wire FastAPI with SQLite FTS5, OpenCV pipeline, and LangGraph Agent."""
     resolved_db = _resolve_db_path(db_path)
     index = FrameIndex(resolved_db)
     agent = SecurityAnalystAgent(index=index)
 
     application = FastAPI(
         title="FlytBase Drone Security Analyst",
-        version="1.0.0",
+        version="2.0.0",
         description=(
-            "Agentic Drone Security Analyst indexing telemetry + video captions in SQLite FTS5 "
-            "with deterministic perimeter alerts and bounded Q&A."
+            "LangGraph + OpenCV + SQLite FTS5 Drone Security Analyst with multimodal "
+            "frame ingestion, deterministic perimeter alerts, and bounded tool-calling Q&A."
         ),
     )
 
@@ -88,8 +96,11 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
             "summary": summary.model_dump(),
         }
 
-    if auto_seed and index.search_frames(limit=1).total == 0:
-        _run_scenario("midnight_perimeter_intrusion", reset_existing=True)
+    # Re-seed if DB is empty OR if older pre-OpenCV rows lack rendered frame images.
+    if auto_seed:
+        existing = index.search_frames(limit=10)
+        if existing.total == 0 or not any(f.has_image for f in existing.frames):
+            _run_scenario("midnight_perimeter_intrusion", reset_existing=True)
 
     @application.get("/", response_class=HTMLResponse)
     def serve_dashboard() -> HTMLResponse:
@@ -109,6 +120,11 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
             "status": "ok",
             "service": "flytbase-drone-security-analyst",
             "mode": "gemini-hybrid" if agent.gemini_api_key else "deterministic",
+            "orchestrator": "langgraph",
+            "vision_engine": "opencv",
+            "opencv_version": get_opencv_version(),
+            "vlm_provider": active_vlm_provider(),
+            "fts5": True,
             "indexed_frames": total_frames,
         }
 
@@ -140,6 +156,166 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
     @application.post("/api/ingest", response_model=IngestResult)
     def ingest_frame(payload: IngestPayload) -> IngestResult:
         return agent.ingest(payload)
+
+    @application.get("/api/frames/{frame_id}/image")
+    def get_frame_image(frame_id: str) -> Response:
+        img_bytes = index.get_frame_image(frame_id)
+        if img_bytes is None:
+            raise HTTPException(status_code=404, detail=f"No image stored for '{frame_id}'.")
+        return Response(content=img_bytes, media_type="image/jpeg")
+
+    @application.post("/api/ingest-frame-image", response_model=IngestResult)
+    async def ingest_frame_image(
+        file: Annotated[UploadFile, File(...)],
+        zone: Annotated[str, Form()] = "Main Gate",
+        drone_id: Annotated[str, Form()] = "DRONE-CV-01",
+        altitude_m: Annotated[float, Form()] = 24.0,
+        battery_pct: Annotated[float, Form()] = 78.0,
+        timestamp: Annotated[str | None, Form()] = None,
+        caption: Annotated[str | None, Form()] = None,
+        video_id: Annotated[str, Form()] = "uploaded-image-stream",
+    ) -> IngestResult:
+        image_bytes = await file.read()
+        if not image_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+        ts = (
+            datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            if timestamp and timestamp.strip()
+            else datetime.now(UTC)
+        )
+        frame_id = f"img-{int(ts.timestamp())}-{abs(hash(file.filename or 'frame')) % 1000}"
+        payload = IngestPayload(
+            telemetry=TelemetryEvent(
+                timestamp=ts,
+                zone=zone,
+                lat=37.4220,
+                lon=-122.0840,
+                altitude_m=altitude_m,
+                battery_pct=battery_pct,
+                drone_id=drone_id,
+            ),
+            frame=VideoFrame(
+                frame_id=frame_id,
+                timestamp=ts,
+                zone=zone,
+                caption=(caption or "").strip() or "Uploaded OpenCV frame pending analysis",
+                video_id=video_id,
+            ),
+        )
+        try:
+            return agent.ingest(payload, image_bytes=image_bytes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.post("/api/ingest-video")
+    async def ingest_video(
+        file: Annotated[UploadFile, File(...)],
+        zone: Annotated[str, Form()] = "Main Gate",
+        drone_id: Annotated[str, Form()] = "DRONE-VIDEO-01",
+        max_frames: Annotated[int, Form(ge=1, le=12)] = 6,
+        reset_existing: Annotated[bool, Form()] = True,
+        video_id: Annotated[str, Form()] = "uploaded-mp4-patrol",
+    ) -> dict[str, object]:
+        video_bytes = await file.read()
+        if not video_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded video file is empty.")
+        try:
+            keyframes = extract_video_keyframes_cv2(video_bytes, max_frames=max_frames)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if reset_existing:
+            index.clear()
+
+        base_ts = datetime(2026, 12, 19, 0, 1, 0, tzinfo=UTC)
+        prev_bytes: bytes | None = None
+        results: list[IngestResult] = []
+        for idx, (offset_sec, frame_jpeg) in enumerate(keyframes, start=1):
+            ts = base_ts + timedelta(seconds=offset_sec)
+            payload = IngestPayload(
+                telemetry=TelemetryEvent(
+                    timestamp=ts,
+                    zone=zone,
+                    lat=37.4218 + idx * 0.0002,
+                    lon=-122.0841 + idx * 0.0002,
+                    altitude_m=24.0,
+                    battery_pct=max(12.0, 92.0 - idx * 8.0),
+                    drone_id=drone_id,
+                ),
+                frame=VideoFrame(
+                    frame_id=f"vid-f{idx:02d}",
+                    timestamp=ts,
+                    zone=zone,
+                    caption=f"Uploaded OpenCV frame {idx} at {offset_sec:.1f}s",
+                    video_id=video_id,
+                ),
+            )
+            results.append(
+                agent.ingest(payload, image_bytes=frame_jpeg, prev_image_bytes=prev_bytes)
+            )
+            prev_bytes = frame_jpeg
+
+        summary = agent.generate_summary(video_id=video_id)
+        return {
+            "video_id": video_id,
+            "filename": file.filename or "upload.mp4",
+            "video_bytes": len(video_bytes),
+            "frames_ingested": len(results),
+            "alerts_triggered": sum(len(r.alerts) for r in results),
+            "opencv_version": get_opencv_version(),
+            "summary": summary.model_dump(),
+        }
+
+    @application.post("/api/demo-video-ingest")
+    def demo_video_ingest() -> dict[str, object]:
+        """Build an MP4 via cv2.VideoWriter, decode via VideoCapture, and run LangGraph."""
+        mp4_bytes, scenes = generate_demo_patrol_mp4()
+        keyframes = extract_video_keyframes_cv2(mp4_bytes, max_frames=len(scenes))
+        index.clear()
+
+        video_id = "opencv-mp4-demo"
+        prev_bytes: bytes | None = None
+        results: list[IngestResult] = []
+        for idx, ((_offset_sec, frame_jpeg), sc) in enumerate(
+            zip(keyframes, scenes, strict=False), start=1
+        ):
+            hh = int(str(sc["hour"]))
+            mm = int(str(sc["minute"]))
+            ts = datetime(2026, 12, 19, hh, mm, 0, tzinfo=UTC)
+            payload = IngestPayload(
+                telemetry=TelemetryEvent(
+                    timestamp=ts,
+                    zone=str(sc["zone"]),
+                    lat=37.4218 + idx * 0.0002,
+                    lon=-122.0842 + idx * 0.0001,
+                    altitude_m=float(str(sc["altitude_m"])),
+                    battery_pct=float(str(sc["battery_pct"])),
+                    drone_id="DRONE-CV-MP4",
+                ),
+                frame=VideoFrame(
+                    frame_id=str(sc["frame_id"]),
+                    timestamp=ts,
+                    zone=str(sc["zone"]),
+                    caption=str(sc["caption"]),
+                    video_id=video_id,
+                ),
+            )
+            results.append(
+                agent.ingest(payload, image_bytes=frame_jpeg, prev_image_bytes=prev_bytes)
+            )
+            prev_bytes = frame_jpeg
+
+        summary = agent.generate_summary(video_id=video_id)
+        return {
+            "video_id": video_id,
+            "mp4_bytes": len(mp4_bytes),
+            "frames_extracted": len(keyframes),
+            "frames_ingested": len(results),
+            "alerts_triggered": sum(len(r.alerts) for r in results),
+            "opencv_version": get_opencv_version(),
+            "orchestrator": "langgraph",
+            "summary": summary.model_dump(),
+        }
 
     @application.get("/api/frames", response_model=SearchResult)
     def query_frames(

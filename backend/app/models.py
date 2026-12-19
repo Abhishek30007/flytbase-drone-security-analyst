@@ -112,6 +112,42 @@ class AlertEvent(BaseModel):
     acknowledged: bool = False
 
 
+class GraphStepTrace(BaseModel):
+    """Per-node execution trace entry emitted by LangGraph workflows."""
+
+    node: str = Field(..., min_length=1, max_length=80)
+    status: Literal["ok", "skipped", "fallback"] = "ok"
+    duration_ms: float = Field(default=0.0, ge=0.0)
+    detail: str = Field(default="", max_length=320)
+
+
+class BoundingBox(BaseModel):
+    """Detected foreground region returned by OpenCV contour analysis."""
+
+    x: int = Field(..., ge=0)
+    y: int = Field(..., ge=0)
+    w: int = Field(..., ge=1)
+    h: int = Field(..., ge=1)
+    label: str = Field(..., min_length=1, max_length=80)
+    confidence: float = Field(..., ge=0.0, le=1.0)
+
+
+class VisionMetrics(BaseModel):
+    """Real OpenCV frame analysis metrics and caption provenance."""
+
+    width: int = Field(..., ge=1)
+    height: int = Field(..., ge=1)
+    brightness_mean: float = Field(..., ge=0.0, le=255.0)
+    lighting_mode: Literal["night-ir", "daylight"]
+    motion_score_pct: float = Field(..., ge=0.0, le=100.0)
+    dominant_hsv_color: str = Field(default="neutral", max_length=32)
+    boxes: list[BoundingBox] = Field(default_factory=list)
+    caption_source: Literal[
+        "gemini-vision", "huggingface-blip", "opencv-hybrid", "telemetry-caption"
+    ] = "opencv-hybrid"
+    opencv_version: str = Field(default="", max_length=32)
+
+
 class IndexedFrameRecord(BaseModel):
     """Hydrated frame + telemetry + alert record returned from SQLite FTS5 queries."""
 
@@ -129,6 +165,10 @@ class IndexedFrameRecord(BaseModel):
     entities: list[NormalizedEntity]
     alert_level: AlertSeverity
     contextual_notes: list[str] = Field(default_factory=list)
+    has_image: bool = False
+    image_url: str | None = None
+    vision_metrics: VisionMetrics | None = None
+    graph_trace: list[GraphStepTrace] = Field(default_factory=list)
 
 
 class SearchResult(BaseModel):
@@ -162,6 +202,8 @@ class AnalystSummaryResponse(BaseModel):
     mode: Literal["deterministic", "gemini-hybrid"]
     steps_used: int
     recommendations: list[str]
+    orchestrator: str = "langgraph"
+    graph_trace: list[GraphStepTrace] = Field(default_factory=list)
 
 
 class AnalystQuestionRequest(BaseModel):
@@ -190,6 +232,9 @@ class AnalystAnswerResponse(BaseModel):
     max_steps: int
     mode: Literal["deterministic", "gemini-hybrid"]
     query_ms: float
+    orchestrator: str = "langgraph"
+    tool_calls: list[str] = Field(default_factory=list)
+    graph_trace: list[GraphStepTrace] = Field(default_factory=list)
 
 
 class SimulateRequest(BaseModel):

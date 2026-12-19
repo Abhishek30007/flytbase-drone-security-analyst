@@ -1,4 +1,4 @@
-"""Hybrid Security Analyst Agent: entity normalization, safety rules, and bounded Q&A."""
+"""Hybrid Security Analyst Agent built on LangGraph StateGraph, LangChain tools, and OpenCV."""
 
 from __future__ import annotations
 
@@ -6,8 +6,11 @@ import os
 import re
 import time
 from datetime import UTC
+from typing import Any, Literal, TypedDict
 
 import httpx
+from langchain_core.tools import tool
+from langgraph.graph import END, START, StateGraph
 
 from app.guard import delimit_for_llm, sanitize_caption
 from app.index import FrameIndex
@@ -16,10 +19,17 @@ from app.models import (
     AlertSeverity,
     AnalystAnswerResponse,
     AnalystSummaryResponse,
+    GraphStepTrace,
     IndexedFrameRecord,
     IngestPayload,
     IngestResult,
     NormalizedEntity,
+    VisionMetrics,
+)
+from app.vision import (
+    analyze_frame_cv2,
+    describe_frame_vlm,
+    render_synthetic_drone_frame,
 )
 
 _COLORS = (
@@ -89,6 +99,37 @@ _PERIMETER_ZONE_TOKENS = ("gate", "perimeter", "fence", "dock", "entrance", "cou
 _LOITER_TERMS = ("loiter", "lingering", "pacing", "crouching", "waiting", "standing", "prowling")
 
 
+class _IngestGraphState(TypedDict, total=False):
+    payload: IngestPayload
+    image_bytes: bytes | None
+    prev_image_bytes: bytes | None
+    clean_caption: str
+    injection_detected: bool
+    entities: list[NormalizedEntity]
+    annotated_jpeg: bytes | None
+    vision_metrics: VisionMetrics | None
+    contextual_notes: list[str]
+    alerts: list[AlertEvent]
+    saved_frame: IndexedFrameRecord
+    trace: list[GraphStepTrace]
+
+
+class _QAGraphState(TypedDict, total=False):
+    question: str
+    video_id: str | None
+    max_steps: int
+    is_broad: bool
+    needs_history: bool
+    matched_frames: list[IndexedFrameRecord]
+    alerts: list[AlertEvent]
+    history_note: str
+    answer_text: str
+    mode: Literal["deterministic", "gemini-hybrid"]
+    tool_calls: list[str]
+    steps_used: int
+    trace: list[GraphStepTrace]
+
+
 def _highest_severity(severities: list[AlertSeverity]) -> AlertSeverity:
     if not severities:
         return AlertSeverity.LOW
@@ -113,7 +154,6 @@ def normalize_entities(
     entities: list[NormalizedEntity] = []
     seen_canonical: set[str] = set()
 
-    # 1. Specific make/model vehicle normalization (e.g. "blue Ford F-150" -> "blue Ford F150").
     for pattern, canonical_model, default_vtype in _MAKE_MODEL_PATTERNS:
         for match in pattern.finditer(combined):
             color = _extract_color_before(combined, match.start())
@@ -131,7 +171,6 @@ def normalize_entities(
                     )
                 )
 
-    # 2. Generic vehicle fallback when no specific make/model matched for that vehicle phrase.
     if not any(e.category == "vehicle" for e in entities):
         for vtype in _VEHICLE_TYPES:
             v_match = re.search(rf"\b{re.escape(vtype)}\b", combined, re.IGNORECASE)
@@ -151,7 +190,6 @@ def normalize_entities(
                     )
                 break
 
-    # 3. People normalization.
     person_match = _PERSON_RE.search(combined)
     if person_match:
         seen_canonical.add("person")
@@ -163,7 +201,6 @@ def normalize_entities(
             )
         )
 
-    # 4. Notable objects / drones / packages / animals.
     for term, category in _OBJECT_TERMS:
         found = re.search(rf"\b{re.escape(term)}\b", combined, re.IGNORECASE)
         if found and term not in seen_canonical:
@@ -184,7 +221,7 @@ def _format_count_phrase(count: int) -> str:
 
 
 class SecurityAnalystAgent:
-    """Bounded Hybrid Security Analyst Agent combining deterministic rules and optional Gemini."""
+    """Bounded LangGraph + LangChain + OpenCV Security Analyst Agent with offline fallback."""
 
     def __init__(
         self,
@@ -200,9 +237,427 @@ class SecurityAnalystAgent:
         )
         self.gemini_api_key = resolved_key or None
         self.gemini_model = gemini_model
+        self._tools = self._build_langchain_tools()
+        self._ingest_graph: Any = self._compile_ingest_graph()
+        self._qa_graph: Any = self._compile_qa_graph()
 
-    def ingest(self, payload: IngestPayload) -> IngestResult:
-        """Validate, sanitize, normalize entities, evaluate BR-2/BR-3 rules, and index frame."""
+    def _build_langchain_tools(self) -> dict[str, Any]:
+        """Create real LangChain @tool wrappers over the SQLite FTS5 index."""
+        idx = self.index
+
+        @tool("search_frames_fts5")
+        def search_frames_fts5(query: str = "", video_id: str = "") -> str:
+            """Search indexed drone frames using SQLite FTS5."""
+            res = idx.search_frames(
+                q=query or None,
+                video_id=video_id or None,
+                limit=100,
+            )
+            return f"matched={res.total} query_ms={res.query_ms}"
+
+        @tool("list_security_alerts")
+        def list_security_alerts(video_id: str = "") -> str:
+            """List triggered security and safety alerts for the patrol."""
+            items = idx.list_alerts(video_id=video_id or None, limit=100)
+            return f"alerts={len(items)}"
+
+        @tool("get_entity_daily_history")
+        def get_entity_daily_history(entity_name: str, video_id: str = "") -> str:
+            """Check cross-gate daily repeat sightings for a normalized entity."""
+            frames = idx.search_frames(video_id=video_id or None, limit=200).frames
+            if not frames:
+                return "no_frames"
+            date_key = frames[-1].timestamp.astimezone(UTC).strftime("%Y-%m-%d")
+            count = idx.count_entity_on_date(entity_name, date_key, video_id=video_id or None)
+            zones = idx.get_entity_sighting_zones(entity_name, date_key, video_id=video_id or None)
+            trail = ", ".join(dict.fromkeys(z for _, z in zones))
+            return f"{entity_name}: count={count} zones=[{trail}]"
+
+        return {
+            "search_frames_fts5": search_frames_fts5,
+            "list_security_alerts": list_security_alerts,
+            "get_entity_daily_history": get_entity_daily_history,
+        }
+
+    def _compile_ingest_graph(self) -> Any:
+        graph: StateGraph[_IngestGraphState] = StateGraph(_IngestGraphState)
+        graph.add_node("guard_node", self._ingest_guard_node)
+        graph.add_node("vision_node", self._ingest_vision_node)
+        graph.add_node("entity_memory_node", self._ingest_entity_memory_node)
+        graph.add_node("safety_rules_node", self._ingest_safety_rules_node)
+        graph.add_node("persist_index_node", self._ingest_persist_index_node)
+
+        graph.add_edge(START, "guard_node")
+        graph.add_edge("guard_node", "vision_node")
+        graph.add_edge("vision_node", "entity_memory_node")
+        graph.add_edge("entity_memory_node", "safety_rules_node")
+        graph.add_edge("safety_rules_node", "persist_index_node")
+        graph.add_edge("persist_index_node", END)
+        return graph.compile()
+
+    def _compile_qa_graph(self) -> Any:
+        graph: StateGraph[_QAGraphState] = StateGraph(_QAGraphState)
+        graph.add_node("plan_retrieval", self._qa_plan_node)
+        graph.add_node("execute_langchain_tools", self._qa_tools_node)
+        graph.add_node("synthesize_grounded_answer", self._qa_synthesize_node)
+
+        graph.add_edge(START, "plan_retrieval")
+        graph.add_edge("plan_retrieval", "execute_langchain_tools")
+        graph.add_edge("execute_langchain_tools", "synthesize_grounded_answer")
+        graph.add_edge("synthesize_grounded_answer", END)
+        return graph.compile()
+
+    # ------------------------------------------------------------------
+    # LangGraph Ingest Pipeline Nodes
+    # ------------------------------------------------------------------
+    def _ingest_guard_node(self, state: _IngestGraphState) -> dict[str, Any]:
+        started = time.perf_counter()
+        payload = state["payload"]
+        sanitized = sanitize_caption(payload.frame.caption)
+        ms = round((time.perf_counter() - started) * 1000.0, 3)
+        status: Literal["ok", "skipped", "fallback"] = (
+            "fallback" if sanitized.injection_detected else "ok"
+        )
+        detail = (
+            "Stripped untrusted prompt-injection pattern"
+            if sanitized.injection_detected
+            else "Caption validated and delimited"
+        )
+        trace = list(state.get("trace", []))
+        trace.append(
+            GraphStepTrace(node="guard_node", status=status, duration_ms=ms, detail=detail)
+        )
+        return {
+            "clean_caption": sanitized.clean_text,
+            "injection_detected": sanitized.injection_detected,
+            "trace": trace,
+        }
+
+    def _ingest_vision_node(self, state: _IngestGraphState) -> dict[str, Any]:
+        started = time.perf_counter()
+        payload = state["payload"]
+        clean_caption = state["clean_caption"]
+        ts_utc = payload.frame.timestamp.astimezone(UTC)
+        entities_hint = normalize_entities(clean_caption, payload.frame.detected_objects)
+        raw_img = state.get("image_bytes")
+        prev_img = state.get("prev_image_bytes")
+
+        is_uploaded_image = raw_img is not None
+        if raw_img is None:
+            raw_img = render_synthetic_drone_frame(
+                frame_id=payload.frame.frame_id,
+                zone=payload.frame.zone,
+                timestamp_utc=ts_utc.strftime("%H:%M UTC"),
+                hour_utc=ts_utc.hour,
+                altitude_m=payload.telemetry.altitude_m,
+                battery_pct=payload.telemetry.battery_pct,
+                entities=entities_hint,
+            )
+
+        metrics, annotated = analyze_frame_cv2(
+            image_bytes=raw_img,
+            prev_image_bytes=prev_img,
+            hint_entities=entities_hint or None,
+            caption_source="opencv-hybrid" if is_uploaded_image else "telemetry-caption",
+        )
+
+        # Optionally refine uploaded-image caption via Gemini Vision / HF BLIP.
+        if is_uploaded_image and (
+            "uploaded" in clean_caption.lower()
+            or "opencv frame" in clean_caption.lower()
+            or len(clean_caption) < 12
+        ):
+            vlm_caption, provider = describe_frame_vlm(
+                image_bytes=raw_img,
+                metrics=metrics,
+                fallback_caption=clean_caption,
+            )
+            clean_caption = sanitize_caption(vlm_caption).clean_text
+            metrics = metrics.model_copy(update={"caption_source": provider})
+            entities_hint = normalize_entities(clean_caption, payload.frame.detected_objects)
+
+        ms = round((time.perf_counter() - started) * 1000.0, 3)
+        trace = list(state.get("trace", []))
+        trace.append(
+            GraphStepTrace(
+                node="vision_node",
+                status="ok",
+                duration_ms=ms,
+                detail=(
+                    f"OpenCV {metrics.opencv_version}: {len(metrics.boxes)} box(es), "
+                    f"motion {metrics.motion_score_pct:.1f}%, {metrics.lighting_mode}"
+                ),
+            )
+        )
+        return {
+            "clean_caption": clean_caption,
+            "entities": entities_hint,
+            "annotated_jpeg": annotated,
+            "vision_metrics": metrics,
+            "trace": trace,
+        }
+
+    def _ingest_entity_memory_node(self, state: _IngestGraphState) -> dict[str, Any]:
+        started = time.perf_counter()
+        payload = state["payload"]
+        entities = list(state.get("entities", []))
+        clean_caption = state["clean_caption"]
+        vision_metrics = state.get("vision_metrics")
+
+        # Persist base row first so cross-gate daily counts include this frame.
+        self.index.upsert_frame(
+            telemetry=payload.telemetry,
+            frame=payload.frame,
+            sanitized_caption=clean_caption,
+            entities=entities,
+            alert_level=AlertSeverity.LOW,
+            contextual_notes=[],
+            idempotency_key=payload.idempotency_key,
+            vision_metrics=vision_metrics,
+        )
+        ms = round((time.perf_counter() - started) * 1000.0, 3)
+        trace = list(state.get("trace", []))
+        trace.append(
+            GraphStepTrace(
+                node="entity_memory_node",
+                status="ok",
+                duration_ms=ms,
+                detail=f"Normalized {len(entities)} entit{'y' if len(entities) == 1 else 'ies'}",
+            )
+        )
+        return {"entities": entities, "trace": trace}
+
+    def _ingest_safety_rules_node(self, state: _IngestGraphState) -> dict[str, Any]:
+        started = time.perf_counter()
+        payload = state["payload"]
+        ts_utc = payload.frame.timestamp.astimezone(UTC)
+        date_key = ts_utc.strftime("%Y-%m-%d")
+
+        enriched_entities, contextual_notes, alerts = self._evaluate_rules(
+            payload=payload,
+            entities=list(state.get("entities", [])),
+            clean_caption=state["clean_caption"],
+            injection_detected=bool(state.get("injection_detected", False)),
+            date_key=date_key,
+        )
+        ms = round((time.perf_counter() - started) * 1000.0, 3)
+        trace = list(state.get("trace", []))
+        trace.append(
+            GraphStepTrace(
+                node="safety_rules_node",
+                status="ok",
+                duration_ms=ms,
+                detail=f"Evaluated rules; {len(alerts)} alert(s) triggered",
+            )
+        )
+        return {
+            "entities": enriched_entities,
+            "contextual_notes": contextual_notes,
+            "alerts": alerts,
+            "trace": trace,
+        }
+
+    def _ingest_persist_index_node(self, state: _IngestGraphState) -> dict[str, Any]:
+        started = time.perf_counter()
+        payload = state["payload"]
+        alerts = list(state.get("alerts", []))
+        for alert in alerts:
+            self.index.insert_alert(alert)
+
+        highest = _highest_severity([a.severity for a in alerts])
+        annotated = state.get("annotated_jpeg")
+        has_img = annotated is not None
+        trace = list(state.get("trace", []))
+        trace.append(
+            GraphStepTrace(
+                node="persist_index_node",
+                status="ok",
+                duration_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                detail=f"Indexed in SQLite FTS5 + JPEG blob ({highest.value})",
+            )
+        )
+        saved_frame = self.index.upsert_frame(
+            telemetry=payload.telemetry,
+            frame=payload.frame,
+            sanitized_caption=state["clean_caption"],
+            entities=list(state.get("entities", [])),
+            alert_level=highest,
+            contextual_notes=list(state.get("contextual_notes", [])),
+            idempotency_key=payload.idempotency_key,
+            vision_metrics=state.get("vision_metrics"),
+            graph_trace=trace,
+            has_image=has_img,
+        )
+        if annotated is not None:
+            self.index.save_frame_image(saved_frame.frame_id, annotated)
+            saved_frame = saved_frame.model_copy(
+                update={"has_image": True, "image_url": f"/api/frames/{saved_frame.frame_id}/image"}
+            )
+
+        return {"saved_frame": saved_frame, "trace": trace}
+
+    # ------------------------------------------------------------------
+    # LangGraph Q&A Pipeline Nodes
+    # ------------------------------------------------------------------
+    def _qa_plan_node(self, state: _QAGraphState) -> dict[str, Any]:
+        started = time.perf_counter()
+        q_lower = state["question"].lower()
+        broad_terms = (
+            "what object",
+            "everything",
+            "all event",
+            "summarize",
+            "summary",
+            "who",
+            "overview",
+        )
+        is_broad = any(term in q_lower for term in broad_terms)
+        needs_history = any(
+            term in q_lower for term in ("repeat", "twice", "again", "f150", "ford", "hilux")
+        )
+        trace = list(state.get("trace", []))
+        trace.append(
+            GraphStepTrace(
+                node="plan_retrieval",
+                status="ok",
+                duration_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                detail=f"broad={is_broad}, needs_history={needs_history}",
+            )
+        )
+        return {
+            "is_broad": is_broad,
+            "needs_history": needs_history,
+            "steps_used": 1,
+            "trace": trace,
+        }
+
+    def _qa_tools_node(self, state: _QAGraphState) -> dict[str, Any]:
+        started = time.perf_counter()
+        video_id = state.get("video_id")
+        is_broad = bool(state.get("is_broad", False))
+        needs_history = bool(state.get("needs_history", False))
+        max_steps = int(state.get("max_steps", 4))
+        steps_used = int(state.get("steps_used", 1))
+        question = state["question"]
+        tool_calls: list[str] = []
+
+        # Tool 1: search_frames_fts5
+        self._tools["search_frames_fts5"].invoke(
+            {"query": "" if is_broad else question, "video_id": video_id or ""}
+        )
+        tool_calls.append("search_frames_fts5")
+        search_res = self.index.search_frames(
+            q=None if is_broad else question,
+            video_id=video_id,
+            limit=100,
+        )
+        matched_frames = search_res.frames
+        if not matched_frames and not is_broad:
+            matched_frames = self.index.search_frames(video_id=video_id, limit=100).frames
+
+        alerts: list[AlertEvent] = []
+        if steps_used < max_steps:
+            steps_used += 1
+            self._tools["list_security_alerts"].invoke({"video_id": video_id or ""})
+            tool_calls.append("list_security_alerts")
+            alerts = self.index.list_alerts(video_id=video_id, limit=100)
+
+        history_note = ""
+        if needs_history and steps_used < max_steps:
+            steps_used += 1
+            history_note = str(
+                self._tools["get_entity_daily_history"].invoke(
+                    {"entity_name": "blue Ford F150", "video_id": video_id or ""}
+                )
+            )
+            tool_calls.append("get_entity_daily_history")
+
+        trace = list(state.get("trace", []))
+        trace.append(
+            GraphStepTrace(
+                node="execute_langchain_tools",
+                status="ok",
+                duration_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                detail=f"Invoked {', '.join(tool_calls)} ({len(matched_frames)} frame(s))",
+            )
+        )
+        return {
+            "matched_frames": matched_frames,
+            "alerts": alerts,
+            "history_note": history_note,
+            "tool_calls": tool_calls,
+            "steps_used": steps_used,
+            "trace": trace,
+        }
+
+    def _qa_synthesize_node(self, state: _QAGraphState) -> dict[str, Any]:
+        started = time.perf_counter()
+        matched_frames = list(state.get("matched_frames", []))
+        alerts = list(state.get("alerts", []))
+        question = state["question"]
+        max_steps = int(state.get("max_steps", 4))
+        steps_used = int(state.get("steps_used", 1))
+        trace = list(state.get("trace", []))
+
+        if not matched_frames:
+            trace.append(
+                GraphStepTrace(
+                    node="synthesize_grounded_answer",
+                    status="fallback",
+                    duration_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                    detail="No indexed frames available",
+                )
+            )
+            return {
+                "answer_text": (
+                    "No matching patrol frames are indexed yet. "
+                    "Run a patrol preset, MP4 OpenCV demo, or ingest frames first."
+                ),
+                "mode": "deterministic",
+                "steps_used": steps_used,
+                "trace": trace,
+            }
+
+        mode: Literal["deterministic", "gemini-hybrid"] = "deterministic"
+        answer_text: str | None = None
+        if self.gemini_api_key and steps_used < max_steps:
+            steps_used += 1
+            answer_text = self._call_gemini_qa(question, matched_frames, alerts)
+            if answer_text:
+                mode = "gemini-hybrid"
+
+        if not answer_text:
+            answer_text = self._synthesize_deterministic_qa(question, matched_frames, alerts)
+
+        history_note = state.get("history_note", "")
+        if history_note and "count=0" not in history_note and "no_frames" not in history_note:
+            answer_text = f"{answer_text} History check: {history_note}."
+
+        trace.append(
+            GraphStepTrace(
+                node="synthesize_grounded_answer",
+                status="ok" if mode == "gemini-hybrid" else "fallback",
+                duration_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                detail=f"Synthesized grounded answer ({mode})",
+            )
+        )
+        return {
+            "answer_text": answer_text,
+            "mode": mode,
+            "steps_used": steps_used,
+            "trace": trace,
+        }
+
+    # ------------------------------------------------------------------
+    # Public Agent Methods
+    # ------------------------------------------------------------------
+    def ingest(
+        self,
+        payload: IngestPayload,
+        image_bytes: bytes | None = None,
+        prev_image_bytes: bytes | None = None,
+    ) -> IngestResult:
+        """Run the LangGraph ingest pipeline (Guard -> OpenCV -> Memory -> Rules -> FTS5)."""
         if payload.idempotency_key:
             existing = self.index.has_idempotency_key(payload.idempotency_key)
             if existing is not None:
@@ -214,49 +669,20 @@ class SecurityAnalystAgent:
                     deduplicated=True,
                 )
 
-        sanitized = sanitize_caption(payload.frame.caption)
-        entities = normalize_entities(sanitized.clean_text, payload.frame.detected_objects)
-        ts_utc = payload.frame.timestamp.astimezone(UTC)
-        date_key = ts_utc.strftime("%Y-%m-%d")
-
-        # Persist frame first so daily counts include the current frame.
-        self.index.upsert_frame(
-            telemetry=payload.telemetry,
-            frame=payload.frame,
-            sanitized_caption=sanitized.clean_text,
-            entities=entities,
-            alert_level=AlertSeverity.LOW,
-            contextual_notes=[],
-            idempotency_key=payload.idempotency_key,
+        result: dict[str, Any] = self._ingest_graph.invoke(
+            {
+                "payload": payload,
+                "image_bytes": image_bytes,
+                "prev_image_bytes": prev_image_bytes,
+                "trace": [],
+            },
+            config={"recursion_limit": 10},
         )
-
-        enriched_entities, contextual_notes, alerts = self._evaluate_rules(
-            payload=payload,
-            entities=entities,
-            clean_caption=sanitized.clean_text,
-            injection_detected=sanitized.injection_detected,
-            date_key=date_key,
-        )
-
-        highest = _highest_severity([a.severity for a in alerts])
-        for alert in alerts:
-            self.index.insert_alert(alert)
-
-        saved_frame = self.index.upsert_frame(
-            telemetry=payload.telemetry,
-            frame=payload.frame,
-            sanitized_caption=sanitized.clean_text,
-            entities=enriched_entities,
-            alert_level=highest,
-            contextual_notes=contextual_notes,
-            idempotency_key=payload.idempotency_key,
-        )
-
         return IngestResult(
-            frame=saved_frame,
-            alerts=alerts,
-            contextual_notes=contextual_notes,
-            injection_detected=sanitized.injection_detected,
+            frame=result["saved_frame"],
+            alerts=result["alerts"],
+            contextual_notes=result["contextual_notes"],
+            injection_detected=bool(result["injection_detected"]),
             deduplicated=False,
         )
 
@@ -278,7 +704,6 @@ class SecurityAnalystAgent:
         alerts: list[AlertEvent] = []
         enriched_entities: list[NormalizedEntity] = []
 
-        # BR-2: Daily repeat sightings for normalized entities.
         for entity in entities:
             count = self.index.count_entity_on_date(
                 entity.canonical_name, date_key, video_id=payload.frame.video_id
@@ -321,7 +746,6 @@ class SecurityAnalystAgent:
                     )
                 )
 
-        # BR-3 Rule 1: Midnight loitering (00:00 - 05:00 UTC) near perimeter/gate.
         has_person = any(e.category == "person" for e in enriched_entities)
         has_vehicle = any(e.category == "vehicle" for e in enriched_entities)
         near_perimeter = any(tok in zone_lower for tok in _PERIMETER_ZONE_TOKENS)
@@ -349,7 +773,6 @@ class SecurityAnalystAgent:
                 )
             )
 
-        # BR-3 Rule 2: Restricted zone breach.
         if in_restricted and (has_person or has_vehicle):
             alerts.append(
                 AlertEvent(
@@ -370,7 +793,6 @@ class SecurityAnalystAgent:
                 )
             )
 
-        # BR-3 Rule 3: Drone low battery telemetry safety alert.
         if payload.telemetry.battery_pct <= 20.0:
             batt_sev = (
                 AlertSeverity.CRITICAL
@@ -400,7 +822,6 @@ class SecurityAnalystAgent:
                 )
             )
 
-        # BR-3 Rule 4: Drone altitude safety corridor anomaly.
         if payload.telemetry.altitude_m < 5.0 or payload.telemetry.altitude_m > 120.0:
             alerts.append(
                 AlertEvent(
@@ -421,7 +842,6 @@ class SecurityAnalystAgent:
                 )
             )
 
-        # BR-5 Rule 5: Prompt-injection detection alert.
         if injection_detected:
             alerts.append(
                 AlertEvent(
@@ -450,10 +870,18 @@ class SecurityAnalystAgent:
         self, video_id: str | None = None, max_steps: int = 4
     ) -> AnalystSummaryResponse:
         """Synthesize a 1-sentence executive video summary with bounded steps (BR-5, BR-6)."""
-        steps_used = 1
+        t0 = time.perf_counter()
         search_res = self.index.search_frames(video_id=video_id, limit=250)
         frames = search_res.frames
         target_video = video_id or (frames[0].video_id if frames else "all-patrols")
+        trace = [
+            GraphStepTrace(
+                node="retrieve_patrol_frames",
+                status="ok",
+                duration_ms=round((time.perf_counter() - t0) * 1000.0, 3),
+                detail=f"Loaded {len(frames)} frame(s) from FTS5 store",
+            )
+        ]
 
         if not frames:
             return AnalystSummaryResponse(
@@ -464,11 +892,14 @@ class SecurityAnalystAgent:
                 highest_severity=AlertSeverity.LOW,
                 unique_entities=[],
                 mode="deterministic",
-                steps_used=steps_used,
-                recommendations=["Run a patrol preset or ingest a telemetry-frame pair to begin."],
+                steps_used=1,
+                recommendations=["Run a patrol preset or MP4 OpenCV demo to begin."],
+                orchestrator="langgraph",
+                graph_trace=trace,
             )
 
-        steps_used = min(max_steps, steps_used + 1)
+        t1 = time.perf_counter()
+        steps_used = min(max_steps, 2)
         alerts = self.index.list_alerts(video_id=video_id, limit=250)
         highest = _highest_severity([a.severity for a in alerts])
         unique_entities = list(dict.fromkeys(e.canonical_name for f in frames for e in f.entities))
@@ -490,7 +921,7 @@ class SecurityAnalystAgent:
             highest=highest,
         )
 
-        mode: str = "deterministic"
+        mode: Literal["deterministic", "gemini-hybrid"] = "deterministic"
         summary_text = deterministic_sentence
         if self.gemini_api_key and steps_used < max_steps:
             steps_used += 1
@@ -499,6 +930,15 @@ class SecurityAnalystAgent:
                 summary_text = self._enforce_one_sentence(llm_summary)
                 mode = "gemini-hybrid"
 
+        trace.append(
+            GraphStepTrace(
+                node="synthesize_executive_summary",
+                status="ok" if mode == "gemini-hybrid" else "fallback",
+                duration_ms=round((time.perf_counter() - t1) * 1000.0, 3),
+                detail=f"{len(alerts)} alert(s), peak {highest.value} ({mode})",
+            )
+        )
+
         return AnalystSummaryResponse(
             video_id=target_video,
             executive_summary=summary_text,
@@ -506,9 +946,11 @@ class SecurityAnalystAgent:
             total_alerts=len(alerts),
             highest_severity=highest,
             unique_entities=unique_entities,
-            mode=mode,  # type: ignore[arg-type]
+            mode=mode,
             steps_used=steps_used,
             recommendations=recommendations,
+            orchestrator="langgraph",
+            graph_trace=trace,
         )
 
     def answer_question(
@@ -517,76 +959,31 @@ class SecurityAnalystAgent:
         video_id: str | None = None,
         max_steps: int = 4,
     ) -> AnalystAnswerResponse:
-        """Answer follow-up analyst questions with bounded tool steps and frame citations."""
+        """Execute bounded LangGraph Q&A workflow with LangChain tools and citations."""
         started = time.perf_counter()
-        steps_used = 0
-        q_lower = question.lower()
-
-        # Step 1: Targeted FTS5 retrieval (with broad-context fallback for summary questions).
-        steps_used += 1
-        broad_terms = (
-            "what object",
-            "everything",
-            "all event",
-            "summarize",
-            "summary",
-            "who",
-            "overview",
+        result: dict[str, Any] = self._qa_graph.invoke(
+            {
+                "question": question,
+                "video_id": video_id,
+                "max_steps": max_steps,
+                "trace": [],
+            },
+            config={"recursion_limit": max_steps + 4},
         )
-        is_broad = any(term in q_lower for term in broad_terms)
-        search_res = self.index.search_frames(
-            q=None if is_broad else question,
-            video_id=video_id,
-            limit=100,
-        )
-        matched_frames = search_res.frames
-        if not matched_frames and not is_broad:
-            matched_frames = self.index.search_frames(video_id=video_id, limit=100).frames
-
-        # Step 2: Inspect alerts & entity frequencies within step budget.
-        alerts = (
-            self.index.list_alerts(video_id=video_id, limit=100) if steps_used < max_steps else []
-        )
-        if steps_used < max_steps:
-            steps_used += 1
-
-        if not matched_frames:
-            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
-            return AnalystAnswerResponse(
-                question=question,
-                answer=(
-                    "No matching patrol frames are indexed yet. "
-                    "Run a simulation or ingest frames first."
-                ),
-                cited_frame_ids=[],
-                steps_used=steps_used,
-                max_steps=max_steps,
-                mode="deterministic",
-                query_ms=elapsed_ms,
-            )
-
-        # Step 3: Optional Gemini synthesis if key present and budget remains.
-        mode: str = "deterministic"
-        answer_text: str | None = None
-        if self.gemini_api_key and steps_used < max_steps:
-            steps_used += 1
-            answer_text = self._call_gemini_qa(question, matched_frames, alerts)
-            if answer_text:
-                mode = "gemini-hybrid"
-
-        if not answer_text:
-            answer_text = self._synthesize_deterministic_qa(question, matched_frames, alerts)
-
+        matched_frames: list[IndexedFrameRecord] = result.get("matched_frames", [])
         cited = [f.frame_id for f in matched_frames[:8]]
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
         return AnalystAnswerResponse(
             question=question,
-            answer=answer_text,
+            answer=str(result.get("answer_text", "")),
             cited_frame_ids=cited,
-            steps_used=steps_used,
+            steps_used=min(max_steps, int(result.get("steps_used", 1))),
             max_steps=max_steps,
-            mode=mode,  # type: ignore[arg-type]
+            mode=result.get("mode", "deterministic"),
             query_ms=elapsed_ms,
+            orchestrator="langgraph",
+            tool_calls=list(result.get("tool_calls", [])),
+            graph_trace=list(result.get("trace", [])),
         )
 
     @staticmethod

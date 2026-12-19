@@ -13,11 +13,13 @@ from pathlib import Path
 from app.models import (
     AlertEvent,
     AlertSeverity,
+    GraphStepTrace,
     IndexedFrameRecord,
     NormalizedEntity,
     SearchResult,
     TelemetryEvent,
     VideoFrame,
+    VisionMetrics,
 )
 
 _STOP_WORDS = frozenset(
@@ -110,7 +112,10 @@ class FrameIndex:
                     entities_text TEXT NOT NULL,
                     alert_level TEXT NOT NULL,
                     contextual_notes_json TEXT NOT NULL DEFAULT '[]',
-                    idempotency_key TEXT UNIQUE
+                    idempotency_key TEXT UNIQUE,
+                    has_image INTEGER NOT NULL DEFAULT 0,
+                    vision_metrics_json TEXT NOT NULL DEFAULT '',
+                    graph_trace_json TEXT NOT NULL DEFAULT '[]'
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_frames_timestamp ON frames(timestamp);
@@ -125,6 +130,11 @@ class FrameIndex:
                     entities_text,
                     sanitized_caption,
                     tokenize='porter unicode61'
+                );
+
+                CREATE TABLE IF NOT EXISTS frame_images (
+                    frame_id TEXT PRIMARY KEY,
+                    jpeg_bytes BLOB NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS alerts (
@@ -162,6 +172,22 @@ class FrameIndex:
                     ON entity_sightings(canonical_name, date_key, video_id);
                 """
             )
+            # Safe additive migrations for pre-existing SQLite DB files on disk.
+            existing_cols = {
+                str(r["name"]) for r in self._conn.execute("PRAGMA table_info(frames)").fetchall()
+            }
+            if "has_image" not in existing_cols:
+                self._conn.execute(
+                    "ALTER TABLE frames ADD COLUMN has_image INTEGER NOT NULL DEFAULT 0"
+                )
+            if "vision_metrics_json" not in existing_cols:
+                self._conn.execute(
+                    "ALTER TABLE frames ADD COLUMN vision_metrics_json TEXT NOT NULL DEFAULT ''"
+                )
+            if "graph_trace_json" not in existing_cols:
+                self._conn.execute(
+                    "ALTER TABLE frames ADD COLUMN graph_trace_json TEXT NOT NULL DEFAULT '[]'"
+                )
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""
@@ -169,12 +195,30 @@ class FrameIndex:
             self._conn.close()
 
     def clear(self) -> None:
-        """Reset all frames, FTS entries, alerts, and entity sightings."""
+        """Reset all frames, FTS entries, images, alerts, and entity sightings."""
         with self._lock, self._conn:
             self._conn.execute("DELETE FROM frames_fts")
+            self._conn.execute("DELETE FROM frame_images")
             self._conn.execute("DELETE FROM entity_sightings")
             self._conn.execute("DELETE FROM alerts")
             self._conn.execute("DELETE FROM frames")
+
+    def save_frame_image(self, frame_id: str, jpeg_bytes: bytes) -> None:
+        """Persist an OpenCV-annotated JPEG thumbnail for a frame."""
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO frame_images (frame_id, jpeg_bytes) VALUES (?, ?)",
+                (frame_id, jpeg_bytes),
+            )
+            self._conn.execute("UPDATE frames SET has_image = 1 WHERE frame_id = ?", (frame_id,))
+
+    def get_frame_image(self, frame_id: str) -> bytes | None:
+        """Fetch stored JPEG bytes for a frame ID, or None if unavailable."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT jpeg_bytes FROM frame_images WHERE frame_id = ?", (frame_id,)
+            ).fetchone()
+            return bytes(row["jpeg_bytes"]) if row is not None else None
 
     def has_idempotency_key(self, key: str) -> IndexedFrameRecord | None:
         """Return an already-indexed frame when an idempotency key is replayed."""
@@ -193,6 +237,9 @@ class FrameIndex:
         alert_level: AlertSeverity,
         contextual_notes: list[str] | None = None,
         idempotency_key: str | None = None,
+        vision_metrics: VisionMetrics | None = None,
+        graph_trace: list[GraphStepTrace] | None = None,
+        has_image: bool | None = None,
     ) -> IndexedFrameRecord:
         """Insert or update a frame and sync its FTS5 document + entity sightings."""
         ts_iso = _to_utc_iso(frame.timestamp)
@@ -203,11 +250,18 @@ class FrameIndex:
         ).strip()
         entities_json = json.dumps([e.model_dump() for e in entities])
         notes_json = json.dumps(contextual_notes or [])
+        vision_json = vision_metrics.model_dump_json() if vision_metrics is not None else ""
+        trace_json = json.dumps([t.model_dump() for t in (graph_trace or [])])
 
         with self._lock, self._conn:
             existing = self._conn.execute(
-                "SELECT id FROM frames WHERE frame_id = ?", (frame.frame_id,)
+                "SELECT id, has_image FROM frames WHERE frame_id = ?", (frame.frame_id,)
             ).fetchone()
+            effective_has_image = (
+                int(has_image)
+                if has_image is not None
+                else (int(existing["has_image"]) if existing is not None else 0)
+            )
             if existing is not None:
                 row_id = int(existing["id"])
                 self._conn.execute(
@@ -217,7 +271,8 @@ class FrameIndex:
                         zone = ?, lat = ?, lon = ?, altitude_m = ?, battery_pct = ?,
                         raw_caption = ?, sanitized_caption = ?, entities_json = ?,
                         entities_text = ?, alert_level = ?, contextual_notes_json = ?,
-                        idempotency_key = ?
+                        idempotency_key = ?, has_image = ?, vision_metrics_json = ?,
+                        graph_trace_json = ?
                     WHERE id = ?
                     """,
                     (
@@ -237,6 +292,9 @@ class FrameIndex:
                         alert_level.value,
                         notes_json,
                         idempotency_key,
+                        effective_has_image,
+                        vision_json,
+                        trace_json,
                         row_id,
                     ),
                 )
@@ -251,8 +309,8 @@ class FrameIndex:
                         frame_id, video_id, drone_id, timestamp, date_key, zone,
                         lat, lon, altitude_m, battery_pct, raw_caption, sanitized_caption,
                         entities_json, entities_text, alert_level, contextual_notes_json,
-                        idempotency_key
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        idempotency_key, has_image, vision_metrics_json, graph_trace_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         frame.frame_id,
@@ -272,6 +330,9 @@ class FrameIndex:
                         alert_level.value,
                         notes_json,
                         idempotency_key,
+                        effective_has_image,
+                        vision_json,
+                        trace_json,
                     ),
                 )
                 row_id = int(cursor.lastrowid or 0)
@@ -497,8 +558,15 @@ class FrameIndex:
     def _row_to_frame(row: sqlite3.Row) -> IndexedFrameRecord:
         entities_raw = json.loads(str(row["entities_json"]))
         notes_raw = json.loads(str(row["contextual_notes_json"]))
+        keys = set(row.keys())
+        has_image = bool(row["has_image"]) if "has_image" in keys else False
+        vision_str = str(row["vision_metrics_json"]) if "vision_metrics_json" in keys else ""
+        trace_str = str(row["graph_trace_json"]) if "graph_trace_json" in keys else "[]"
+        vision_metrics = VisionMetrics.model_validate_json(vision_str) if vision_str else None
+        trace_raw = json.loads(trace_str) if trace_str else []
+        frame_id = str(row["frame_id"])
         return IndexedFrameRecord(
-            frame_id=str(row["frame_id"]),
+            frame_id=frame_id,
             video_id=str(row["video_id"]),
             drone_id=str(row["drone_id"]),
             timestamp=datetime.fromisoformat(str(row["timestamp"])),
@@ -512,4 +580,8 @@ class FrameIndex:
             entities=[NormalizedEntity(**item) for item in entities_raw],
             alert_level=AlertSeverity(str(row["alert_level"])),
             contextual_notes=[str(n) for n in notes_raw],
+            has_image=has_image,
+            image_url=f"/api/frames/{frame_id}/image" if has_image else None,
+            vision_metrics=vision_metrics,
+            graph_trace=[GraphStepTrace(**t) for t in trace_raw],
         )
