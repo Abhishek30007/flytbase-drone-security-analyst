@@ -168,3 +168,23 @@ def test_langgraph_qa_invokes_langchain_tools_within_bounds(tmp_path: Path) -> N
         "execute_langchain_tools",
         "synthesize_grounded_answer",
     ]
+
+
+def test_cold_instance_auto_hydrates_builtin_stream_across_serverless_workers(
+    tmp_path: Path,
+) -> None:
+    """BR-4/BR-6: Cold serverless DB hydrates opencv-mp4-demo for frames, image, and Q&A."""
+    app = create_app(db_path=str(tmp_path / "cold.db"), auto_seed=False)
+    client = TestClient(app)
+
+    frames_res = client.get("/api/frames", params={"video_id": "opencv-mp4-demo"})
+    assert frames_res.status_code == 200
+    assert frames_res.json()["total"] == 5
+
+    # Separate fresh empty DB serving image request directly.
+    app2 = create_app(db_path=str(tmp_path / "cold2.db"), auto_seed=False)
+    client2 = TestClient(app2)
+    img_res = client2.get("/api/frames/cv2-mp4-02/image")
+    assert img_res.status_code == 200
+    assert img_res.headers["content-type"] == "image/jpeg"
+    assert img_res.content[:2] == b"\xff\xd8"

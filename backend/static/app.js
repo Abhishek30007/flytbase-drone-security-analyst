@@ -18,7 +18,7 @@ const state = {
   alerts: [],
   activeIndex: 0,
   playingTimer: null,
-  activeVideoId: null,
+  activeVideoId: "midnight-perimeter-intrusion",
   inspectorTab: "trace",
   lastQaTrace: [],
   lastQaTools: [],
@@ -78,6 +78,7 @@ function buildFramesQueryUrl(query = "", timeWindowValue = "") {
   const params = new URLSearchParams();
   const trimmed = String(query || "").trim();
   if (trimmed) params.set("q", trimmed);
+  if (state.activeVideoId) params.set("video_id", state.activeVideoId);
   if (timeWindowValue) {
     const [startTime, endTime] = String(timeWindowValue).split("|");
     if (startTime) params.set("start_time", startTime);
@@ -150,7 +151,8 @@ function renderActiveFrame(frame) {
     : "0%";
 
   if (frame.has_image && frame.image_url) {
-    img.src = `${frame.image_url}?t=${encodeURIComponent(frame.frame_id)}`;
+    const vid = encodeURIComponent(frame.video_id || state.activeVideoId || "");
+    img.src = `${frame.image_url}?t=${encodeURIComponent(frame.frame_id)}${vid ? `&video_id=${vid}` : ""}`;
     img.classList.remove("hidden");
     emptyEl.classList.add("hidden");
   } else {
@@ -347,10 +349,11 @@ async function runFrameSearch() {
 
 async function refreshAll(searchQuery = "", timeWindowValue = "") {
   const hasFilter = Boolean(String(searchQuery || "").trim() || timeWindowValue);
+  const vidParam = state.activeVideoId ? `?video_id=${encodeURIComponent(state.activeVideoId)}` : "";
   const [framesRes, alertsRes, summaryRes] = await Promise.all([
     fetchJson(buildFramesQueryUrl(searchQuery, timeWindowValue)),
-    fetchJson("/api/alerts"),
-    fetchJson("/api/summary"),
+    fetchJson(`/api/alerts${vidParam}`),
+    fetchJson(`/api/summary${vidParam}`),
   ]);
 
   if (!hasFilter) {
@@ -368,6 +371,20 @@ async function refreshAll(searchQuery = "", timeWindowValue = "") {
   renderSummary(summaryRes);
 }
 
+function hydrateFromSnapshot(res) {
+  state.activeVideoId = res.video_id || state.activeVideoId;
+  state.frames = res.frames || [];
+  state.alerts = res.alerts || [];
+  state.activeIndex = 0;
+  document.getElementById("search-input").value = "";
+  document.getElementById("time-window-filter").value = "";
+  document.getElementById("frames-pill").textContent = String(state.frames.length);
+  selectFrame(0);
+  renderAlerts();
+  renderFrameResults(state.frames, res.query_ms || 0);
+  if (res.summary) renderSummary(res.summary);
+}
+
 async function runSelectedScenario() {
   stopPlayback();
   const select = document.getElementById("scenario-select");
@@ -380,11 +397,13 @@ async function runSelectedScenario() {
     method: "POST",
     body: JSON.stringify({ scenario_id: scenarioId, reset_existing: true }),
   });
-  state.activeVideoId = res.video_id;
-  state.activeIndex = 0;
-  document.getElementById("search-input").value = "";
-  document.getElementById("time-window-filter").value = "";
-  await refreshAll();
+  if (Array.isArray(res.frames)) {
+    hydrateFromSnapshot(res);
+  } else {
+    state.activeVideoId = res.video_id;
+    state.activeIndex = 0;
+    await refreshAll();
+  }
 }
 
 async function runOpenCvDemoMp4() {
@@ -394,13 +413,15 @@ async function runOpenCvDemoMp4() {
   btn.disabled = true;
   try {
     const res = await fetchJson("/api/demo-video-ingest", { method: "POST" });
-    state.activeVideoId = res.video_id;
-    state.activeIndex = 0;
     document.getElementById("scenario-desc").textContent =
       `OpenCV ${res.opencv_version} synthesized & decoded ${res.mp4_bytes} bytes MP4 -> ${res.frames_extracted} keyframes through LangGraph (${res.alerts_triggered} alerts).`;
-    document.getElementById("search-input").value = "";
-    document.getElementById("time-window-filter").value = "";
-    await refreshAll();
+    if (Array.isArray(res.frames)) {
+      hydrateFromSnapshot(res);
+    } else {
+      state.activeVideoId = res.video_id;
+      state.activeIndex = 0;
+      await refreshAll();
+    }
   } catch (err) {
     document.getElementById("scenario-desc").textContent = `MP4 demo failed: ${err.message}`;
   } finally {
@@ -419,7 +440,11 @@ async function askAnalyst(question) {
   try {
     const res = await fetchJson("/api/ask", {
       method: "POST",
-      body: JSON.stringify({ question, max_steps: 4 }),
+      body: JSON.stringify({
+        question,
+        video_id: state.activeVideoId || undefined,
+        max_steps: 4,
+      }),
     });
     state.lastQaTrace = res.graph_trace || [];
     state.lastQaTools = res.tool_calls || [];

@@ -87,14 +87,84 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
         ingested = [agent.ingest(event) for event in scenario.events]
         all_alerts = [a for res in ingested for a in res.alerts]
         summary = agent.generate_summary(video_id=scenario.video_id)
+        search_res = index.search_frames(video_id=scenario.video_id, limit=250)
         return {
             "scenario_id": scenario.scenario_id,
             "title": scenario.title,
             "video_id": scenario.video_id,
             "frames_ingested": len(ingested),
             "alerts_triggered": len(all_alerts),
+            "query_ms": search_res.query_ms,
+            "frames": [f.model_dump() for f in search_res.frames],
+            "alerts": [a.model_dump() for a in index.list_alerts(video_id=scenario.video_id)],
             "summary": summary.model_dump(),
         }
+
+    def _run_demo_mp4() -> dict[str, object]:
+        mp4_bytes, scenes = generate_demo_patrol_mp4()
+        keyframes = extract_video_keyframes_cv2(mp4_bytes, max_frames=len(scenes))
+        index.clear()
+
+        video_id = "opencv-mp4-demo"
+        prev_bytes: bytes | None = None
+        results: list[IngestResult] = []
+        for idx, ((_offset_sec, frame_jpeg), sc) in enumerate(
+            zip(keyframes, scenes, strict=False), start=1
+        ):
+            hh = int(str(sc["hour"]))
+            mm = int(str(sc["minute"]))
+            ts = datetime(2026, 12, 19, hh, mm, 0, tzinfo=UTC)
+            payload = IngestPayload(
+                telemetry=TelemetryEvent(
+                    timestamp=ts,
+                    zone=str(sc["zone"]),
+                    lat=37.4218 + idx * 0.0002,
+                    lon=-122.0842 + idx * 0.0001,
+                    altitude_m=float(str(sc["altitude_m"])),
+                    battery_pct=float(str(sc["battery_pct"])),
+                    drone_id="DRONE-CV-MP4",
+                ),
+                frame=VideoFrame(
+                    frame_id=str(sc["frame_id"]),
+                    timestamp=ts,
+                    zone=str(sc["zone"]),
+                    caption=str(sc["caption"]),
+                    video_id=video_id,
+                ),
+            )
+            results.append(
+                agent.ingest(payload, image_bytes=frame_jpeg, prev_image_bytes=prev_bytes)
+            )
+            prev_bytes = frame_jpeg
+
+        summary = agent.generate_summary(video_id=video_id)
+        search_res = index.search_frames(video_id=video_id, limit=250)
+        return {
+            "video_id": video_id,
+            "mp4_bytes": len(mp4_bytes),
+            "frames_extracted": len(keyframes),
+            "frames_ingested": len(results),
+            "alerts_triggered": sum(len(r.alerts) for r in results),
+            "opencv_version": get_opencv_version(),
+            "orchestrator": "langgraph",
+            "query_ms": search_res.query_ms,
+            "frames": [f.model_dump() for f in search_res.frames],
+            "alerts": [a.model_dump() for a in index.list_alerts(video_id=video_id)],
+            "summary": summary.model_dump(),
+        }
+
+    def _ensure_stream_loaded(video_id: str | None) -> None:
+        if not video_id:
+            return
+        if index.search_frames(video_id=video_id, limit=1).total > 0:
+            return
+        if video_id == "opencv-mp4-demo":
+            _run_demo_mp4()
+            return
+        for sc in SCENARIOS.values():
+            if sc.video_id == video_id:
+                _run_scenario(sc.scenario_id, reset_existing=True)
+                return
 
     # Re-seed if DB is empty OR if older pre-OpenCV rows lack rendered frame images.
     if auto_seed:
@@ -164,9 +234,25 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
         return agent.ingest(payload)
 
     @application.get("/api/frames/{frame_id}/image")
-    def get_frame_image(frame_id: str) -> Response:
+    def get_frame_image(
+        frame_id: str,
+        video_id: Annotated[str | None, Query()] = None,
+    ) -> Response:
         """Return the OpenCV-annotated JPEG image for a stored frame ID."""
         img_bytes = index.get_frame_image(frame_id)
+        if img_bytes is None:
+            inferred_video = video_id
+            if not inferred_video:
+                if frame_id.startswith("cv2-mp4-"):
+                    inferred_video = "opencv-mp4-demo"
+                elif frame_id.startswith("day-"):
+                    inferred_video = "day-delivery-garage"
+                elif frame_id.startswith("night-"):
+                    inferred_video = "midnight-perimeter-intrusion"
+                elif frame_id.startswith("emg-"):
+                    inferred_video = "emergency-multi-zone"
+            _ensure_stream_loaded(inferred_video)
+            img_bytes = index.get_frame_image(frame_id)
         if img_bytes is None:
             raise HTTPException(status_code=404, detail=f"No image stored for '{frame_id}'.")
         return Response(content=img_bytes, media_type="image/jpeg")
@@ -278,53 +364,7 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
     @application.post("/api/demo-video-ingest")
     def demo_video_ingest() -> dict[str, object]:
         """Build an MP4 via cv2.VideoWriter, decode via VideoCapture, and run LangGraph."""
-        mp4_bytes, scenes = generate_demo_patrol_mp4()
-        keyframes = extract_video_keyframes_cv2(mp4_bytes, max_frames=len(scenes))
-        index.clear()
-
-        video_id = "opencv-mp4-demo"
-        prev_bytes: bytes | None = None
-        results: list[IngestResult] = []
-        for idx, ((_offset_sec, frame_jpeg), sc) in enumerate(
-            zip(keyframes, scenes, strict=False), start=1
-        ):
-            hh = int(str(sc["hour"]))
-            mm = int(str(sc["minute"]))
-            ts = datetime(2026, 12, 19, hh, mm, 0, tzinfo=UTC)
-            payload = IngestPayload(
-                telemetry=TelemetryEvent(
-                    timestamp=ts,
-                    zone=str(sc["zone"]),
-                    lat=37.4218 + idx * 0.0002,
-                    lon=-122.0842 + idx * 0.0001,
-                    altitude_m=float(str(sc["altitude_m"])),
-                    battery_pct=float(str(sc["battery_pct"])),
-                    drone_id="DRONE-CV-MP4",
-                ),
-                frame=VideoFrame(
-                    frame_id=str(sc["frame_id"]),
-                    timestamp=ts,
-                    zone=str(sc["zone"]),
-                    caption=str(sc["caption"]),
-                    video_id=video_id,
-                ),
-            )
-            results.append(
-                agent.ingest(payload, image_bytes=frame_jpeg, prev_image_bytes=prev_bytes)
-            )
-            prev_bytes = frame_jpeg
-
-        summary = agent.generate_summary(video_id=video_id)
-        return {
-            "video_id": video_id,
-            "mp4_bytes": len(mp4_bytes),
-            "frames_extracted": len(keyframes),
-            "frames_ingested": len(results),
-            "alerts_triggered": sum(len(r.alerts) for r in results),
-            "opencv_version": get_opencv_version(),
-            "orchestrator": "langgraph",
-            "summary": summary.model_dump(),
-        }
+        return _run_demo_mp4()
 
     @application.get("/api/frames", response_model=SearchResult)
     def query_frames(
@@ -339,6 +379,7 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> SearchResult:
         """Query indexed frames by FTS5 keywords, zone, severity, or UTC time window."""
+        _ensure_stream_loaded(video_id)
         return index.search_frames(
             q=q,
             zone=zone,
@@ -356,6 +397,7 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> dict[str, object]:
         """List stored security and safety alerts ordered chronologically."""
+        _ensure_stream_loaded(video_id)
         alerts = index.list_alerts(severity=severity, video_id=video_id, limit=limit)
         return {"total": len(alerts), "alerts": [a.model_dump() for a in alerts]}
 
@@ -365,11 +407,13 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
         max_steps: Annotated[int, Query(ge=1, le=8)] = 4,
     ) -> AnalystSummaryResponse:
         """Generate a bounded one-sentence executive summary for the active patrol."""
+        _ensure_stream_loaded(video_id)
         return agent.generate_summary(video_id=video_id, max_steps=max_steps)
 
     @application.post("/api/ask", response_model=AnalystAnswerResponse)
     def ask_analyst(request: AnalystQuestionRequest) -> AnalystAnswerResponse:
         """Answer a follow-up question using bounded LangGraph tool-calling retrieval."""
+        _ensure_stream_loaded(request.video_id)
         return agent.answer_question(
             question=request.question,
             video_id=request.video_id,
