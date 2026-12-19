@@ -1,56 +1,109 @@
-# FlytBase Drone Security Analyst Console
+# FlytBase Drone Security Analyst
 
-Autonomous Drone Security Analyst built with **FastAPI**, **OpenCV (`cv2`)**, **LangGraph `StateGraph`**, **LangChain `@tool`s**, **SQLite `FTS5`**, and a **FlytBase-inspired anti-slop technical console** (`Lora` + `Geist` + `Geist Mono`, obsidian `#0D0D0D`, burnt orange `#D85A26`).
+[![CI](https://github.com/Abhishek30007/flytbase-drone-security-analyst/actions/workflows/ci.yml/badge.svg)](https://github.com/Abhishek30007/flytbase-drone-security-analyst/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-d85a26.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](pyproject.toml)
 
-## Core Capabilities
+Autonomous drone security analyst that processes telemetry and video streams using OpenCV, LangGraph, LangChain tools, FastAPI, and SQLite FTS5.
 
-- **Real OpenCV Computer Vision & MP4 Pipeline (`backend/app/vision.py`)**:
-  - `POST /api/demo-video-ingest` — synthesizes a 5-frame drone patrol MP4 via `cv2.VideoWriter`, decodes it via `cv2.VideoCapture`, runs `absdiff` motion scoring + `Canny` contour bounding boxes + chromatic-priority HSV color detection, and indexes annotated JPEG frames.
-  - `POST /api/ingest-video` & `POST /api/ingest-frame-image` — multipart upload endpoints for real `.mp4`/`.jpg`/`.png` files.
-  - `GET /api/frames/{frame_id}/image` — serves OpenCV-annotated JPEG frames.
-- **Multimodal Vision Adapter**: Supports **Gemini 2.5 Flash Vision** (`GEMINI_API_KEY`), **Hugging Face Inference API (`Salesforce/blip-image-captioning-large`)** (`HF_TOKEN`), and deterministic **OpenCV hybrid** captions offline.
-- **LangGraph + LangChain Bounded Agent (`backend/app/agent.py`)**:
-  - **Ingest Graph** (`5` nodes): `guard_node -> vision_node -> entity_memory_node -> safety_rules_node -> persist_index_node` with real `duration_ms` trace logs.
-  - **Q&A Graph** (`3` nodes, capped at `max_steps <= 4`): invokes real LangChain `@tool`s (`search_frames_fts5`, `list_security_alerts`, `get_entity_daily_history`) and returns cited frame IDs + tool trace.
-- **Sub-50ms SQLite `FTS5` Frame Index (`backend/app/index.py`)**: Natural-language stop-word tokenization + Porter stemming + UTC time-window filtering (`0.31–0.61 ms` observed).
-- **Prompt-Injection Guard (`backend/app/guard.py`)**: Strips adversarial instructions, wraps captions in `<untrusted_frame_data>` XML delimiters, raises `PROMPT_INJECTION_ATTEMPT` alerts, and displays raw-vs-sanitized payloads in the `GUARD DIFF` tab.
-- **Interactive Technical Console (`backend/static/`)**: Real OpenCV annotated feed beside a monochrome CAD perimeter map, 4-column telemetry strip, hairline alert feed, and 4-tab code inspector (`LANGGRAPH TRACE`, `OPENCV VISION JSON`, `TELEMETRY JSON`, `GUARD DIFF`).
+## Features
 
-## Quick Local Run
+- **OpenCV video and frame pipeline:** Decodes uploaded MP4 clips via `cv2.VideoCapture`, synthesizes a 5-frame MP4 patrol demo via `cv2.VideoWriter`, calculates `absdiff` motion scores, filters `Canny` contours, detects dominant chromatic HSV colors, and serves annotated JPEG frames.
+- **Multimodal caption adapter:** Uses Gemini 2.5 Flash Vision when `GEMINI_API_KEY` is set or Hugging Face `Salesforce/blip-image-captioning-large` when `HF_TOKEN` is set. Falls back to OpenCV hybrid captions offline.
+- **LangGraph orchestration and LangChain tools:** Runs a 5-node ingest graph (`guard_node`, `vision_node`, `entity_memory_node`, `safety_rules_node`, `persist_index_node`) and a bounded 3-node Q&A graph (`max_steps <= 4`) calling `search_frames_fts5`, `list_security_alerts`, and `get_entity_daily_history`.
+- **Sub-50 ms SQLite FTS5 frame search:** Strips natural-language stop words, applies Porter stemming, and supports UTC time-window filtering. Measured query latency is `0.31 ms` to `0.61 ms`.
+- **Prompt-injection guard:** Removes adversarial instructions from untrusted captions, wraps frame text inside `<untrusted_frame_data>` tags, emits `PROMPT_INJECTION_ATTEMPT` alerts, and displays raw-to-sanitized diffs in the **GUARD DIFF** tab.
+- **Technical web console:** Pairs the OpenCV camera feed with a monochrome CAD sector map, hairline alert feed, and a 4-tab inspector (**LANGGRAPH TRACE**, **OPENCV VISION JSON**, **TELEMETRY JSON**, **GUARD DIFF**).
 
-```bash
-cd flytbase_assignment
-uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt
-.venv/bin/uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8099
+## Repository layout
+
+```text
+.
+├── api/index.py                 # Vercel serverless ASGI entrypoint
+├── backend/
+│   ├── README.md                # Module reference
+│   ├── app/                     # FastAPI, OpenCV, LangGraph, SQLite FTS5
+│   └── static/                  # HTML, CSS, and JavaScript console
+├── docs/
+│   ├── 01-REQUIREMENTS-AND-ASSUMPTIONS.md
+│   ├── 02-ARCHITECTURE-AND-LLD.md
+│   ├── 03-VERIFICATION-AND-SUBMISSION.md
+│   ├── VOICEOVER-SCRIPT-6MIN.md
+│   └── screenshots/             # Verified desktop and mobile captures
+├── prompts/SESSION-TRANSCRIPT.md
+├── tests/
+│   ├── README.md                # Business rule traceability matrix
+│   └── test_slice*.py           # 18 automated tests
+├── .github/workflows/ci.yml     # Lint, mypy, JS, docstring, and pytest CI
+├── Dockerfile
+├── render.yaml
+└── vercel.json
 ```
 
-Open `http://127.0.0.1:8099`. Optional environment variables (see `.env.example`): `GEMINI_API_KEY`, `HF_TOKEN`, `FLYTBASE_DB_PATH`.
+## Run locally
 
-## Verification
+1. Create a virtual environment and install dependencies.
+   ```bash
+   uv venv .venv
+   uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt
+   ```
+2. Start the server.
+   ```bash
+   .venv/bin/uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8099
+   ```
+3. Open `http://127.0.0.1:8099`.
+
+Optional environment variables are documented in `.env.example` (`GEMINI_API_KEY`, `GEMINI_MODEL`, `HF_TOKEN`, `FLYTBASE_DB_PATH`). Without API keys, every workflow runs deterministically offline.
+
+## REST API endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/` | Serve the web console. |
+| `GET` | `/api/health` | Report status, orchestrator, OpenCV version, and VLM provider. |
+| `GET` | `/api/scenarios` | List built-in patrol scenarios. |
+| `POST` | `/api/simulate` | Run a built-in patrol scenario through LangGraph. |
+| `POST` | `/api/demo-video-ingest` | Synthesize a 5-frame MP4 via OpenCV, decode it, and ingest frames. |
+| `POST` | `/api/ingest` | Ingest a single paired telemetry and frame JSON payload. |
+| `POST` | `/api/ingest-frame-image` | Upload a JPEG or PNG frame for OpenCV and optional VLM analysis. |
+| `POST` | `/api/ingest-video` | Upload an MP4 video for `cv2.VideoCapture` keyframe extraction. |
+| `GET` | `/api/frames` | Query indexed frames by FTS5 text, zone, severity, or UTC range. |
+| `GET` | `/api/frames/{frame_id}/image` | Serve the OpenCV-annotated JPEG for a frame. |
+| `GET` | `/api/alerts` | List security and safety alerts chronologically. |
+| `GET` | `/api/summary` | Return a bounded one-sentence executive patrol summary. |
+| `POST` | `/api/ask` | Run the bounded LangGraph tool-calling Q&A workflow. |
+| `POST` | `/api/reset` | Clear indexed frames, images, alerts, and entity counts. |
+
+Interactive Swagger documentation is served at `/docs`.
+
+## Verify changes
 
 ```bash
 node --check backend/static/app.js
-.venv/bin/pytest -q
+.venv/bin/ruff format --check backend api tests
 .venv/bin/ruff check backend api tests
 .venv/bin/mypy backend/app
+.venv/bin/pytest -v
 ```
 
-Current status: **`18 passed`**, **`0` ruff errors**, **`0` mypy strict errors (`8` source files)**, **`0` console errors** across `1280x900` and `375x812` viewports.
+## Deploy
 
-## Deployment
+- **Vercel:** `api/index.py` and `vercel.json` include `backend/**` static assets. Run `npx vercel login` and `npx vercel --prod`.
+- **Render:** Connect this repository using `render.yaml`.
+- **Docker:** Build and run `Dockerfile`. It installs `libglib2.0-0` for `opencv-python-headless`.
 
-- **Vercel**: `api/index.py` + `vercel.json` (`includeFiles: "backend/**"`) — run `npx vercel login && npx vercel --prod`.
-- **Render**: `render.yaml` Blueprint.
-- **Docker**: `Dockerfile`.
-
-## Documentation & Submission Artifacts
+## Documentation
 
 - Technical report: `REPORT.md`
 - 6-minute narration script: `docs/VOICEOVER-SCRIPT-6MIN.md`
-- Verification & submission checklist: `docs/03-VERIFICATION-AND-SUBMISSION.md`
-- Verified console screenshots: `docs/screenshots/01-midnight-dashboard.png` .. `04-mobile-responsive.png`
-- Session transcript: `prompts/SESSION-TRANSCRIPT.md`
+- Verification and submission log: `docs/03-VERIFICATION-AND-SUBMISSION.md`
+- Contribution guide: `CONTRIBUTING.md`
+- Security policy: `SECURITY.md`
 
-## My AI Usage
+## My AI usage
 
-Built iteratively with Antigravity AI across TDD vertical slices (`SLICE-1..SLICE-5`), audited live against `https://flytbase.com/` for visual minimalism, hardened with real `OpenCV` + `LangGraph`/`LangChain` tests, and archived in `prompts/SESSION-TRANSCRIPT.md`.
+I built this project iteratively with Antigravity AI across five test-first vertical slices. I directed the OpenCV video pipeline, LangGraph workflow graph, LangChain tool definitions, prompt-injection guard, and FlytBase-inspired console redesign. The unedited session trace (credentials and local paths redacted) is stored in `prompts/SESSION-TRANSCRIPT.md`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

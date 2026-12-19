@@ -104,6 +104,7 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
 
     @application.get("/", response_class=HTMLResponse)
     def serve_dashboard() -> HTMLResponse:
+        """Serve the FlytBase-inspired technical console HTML shell."""
         index_html = _STATIC_DIR / "index.html"
         if index_html.exists():
             return HTMLResponse(index_html.read_text(encoding="utf-8"))
@@ -115,6 +116,7 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
 
     @application.get("/api/health")
     def health() -> dict[str, object]:
+        """Return runtime status, orchestrator, OpenCV version, and active VLM provider."""
         total_frames = index.search_frames(limit=1000).total
         return {
             "status": "ok",
@@ -130,6 +132,7 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
 
     @application.get("/api/scenarios")
     def list_scenarios() -> dict[str, object]:
+        """List built-in multi-zone drone patrol scenarios and highlights."""
         return {
             "scenarios": [
                 {
@@ -146,19 +149,23 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
 
     @application.post("/api/simulate")
     def simulate_patrol(request: SimulateRequest) -> dict[str, object]:
+        """Run a built-in patrol scenario through the LangGraph ingest pipeline."""
         return _run_scenario(request.scenario_id, reset_existing=request.reset_existing)
 
     @application.post("/api/reset")
     def reset_store() -> dict[str, str]:
+        """Clear all indexed frames, JPEG blobs, alerts, and entity sightings."""
         index.clear()
         return {"status": "cleared"}
 
     @application.post("/api/ingest", response_model=IngestResult)
     def ingest_frame(payload: IngestPayload) -> IngestResult:
+        """Ingest and analyze a single paired telemetry and frame caption payload."""
         return agent.ingest(payload)
 
     @application.get("/api/frames/{frame_id}/image")
     def get_frame_image(frame_id: str) -> Response:
+        """Return the OpenCV-annotated JPEG image for a stored frame ID."""
         img_bytes = index.get_frame_image(frame_id)
         if img_bytes is None:
             raise HTTPException(status_code=404, detail=f"No image stored for '{frame_id}'.")
@@ -175,6 +182,7 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
         caption: Annotated[str | None, Form()] = None,
         video_id: Annotated[str, Form()] = "uploaded-image-stream",
     ) -> IngestResult:
+        """Analyze an uploaded JPEG or PNG frame via OpenCV, optional VLM, and LangGraph."""
         image_bytes = await file.read()
         if not image_bytes:
             raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
@@ -216,6 +224,7 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
         reset_existing: Annotated[bool, Form()] = True,
         video_id: Annotated[str, Form()] = "uploaded-mp4-patrol",
     ) -> dict[str, object]:
+        """Extract keyframes from an uploaded video via cv2.VideoCapture and ingest them."""
         video_bytes = await file.read()
         if not video_bytes:
             raise HTTPException(status_code=400, detail="Uploaded video file is empty.")
@@ -329,6 +338,7 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
         video_id: Annotated[str | None, Query(description="Filter by patrol video_id")] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> SearchResult:
+        """Query indexed frames by FTS5 keywords, zone, severity, or UTC time window."""
         return index.search_frames(
             q=q,
             zone=zone,
@@ -345,6 +355,7 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
         video_id: Annotated[str | None, Query()] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> dict[str, object]:
+        """List stored security and safety alerts ordered chronologically."""
         alerts = index.list_alerts(severity=severity, video_id=video_id, limit=limit)
         return {"total": len(alerts), "alerts": [a.model_dump() for a in alerts]}
 
@@ -353,10 +364,12 @@ def create_app(db_path: str | None = None, auto_seed: bool = False) -> FastAPI:
         video_id: Annotated[str | None, Query()] = None,
         max_steps: Annotated[int, Query(ge=1, le=8)] = 4,
     ) -> AnalystSummaryResponse:
+        """Generate a bounded one-sentence executive summary for the active patrol."""
         return agent.generate_summary(video_id=video_id, max_steps=max_steps)
 
     @application.post("/api/ask", response_model=AnalystAnswerResponse)
     def ask_analyst(request: AnalystQuestionRequest) -> AnalystAnswerResponse:
+        """Answer a follow-up question using bounded LangGraph tool-calling retrieval."""
         return agent.answer_question(
             question=request.question,
             video_id=request.video_id,
