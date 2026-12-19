@@ -3,92 +3,148 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>FlytBase Agentic AI — Drone Security Analyst</title>
+    <title>FlytBase — Drone Security Analyst Console</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600&family=Lora:ital,wght@0,500;0,600;1,500&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
+    <!-- Compact Command Header -->
     <header class="topbar">
       <div class="brand-group">
-        <div class="brand-mark" aria-hidden="true">FB</div>
+        <span class="brand-square" aria-hidden="true"></span>
         <div>
-          <h1>FlytBase Drone Security Analyst</h1>
-          <p class="subtitle">Autonomous Telemetry + Frame Indexing &amp; Hybrid Agent SOC</p>
+          <span class="eyebrow">FLYTBASE PHYSICAL AI CONSOLE</span>
+          <h1>Drone Security <em>Analyst</em></h1>
         </div>
       </div>
 
-      <div class="status-pills" aria-live="polite">
-        <span id="mode-pill" class="pill pill-info">Mode: Deterministic</span>
-        <span id="fts-pill" class="pill pill-ok">FTS5 Query: -- ms</span>
-        <span id="frames-pill" class="pill">Frames: 0</span>
-        <span id="alerts-pill" class="pill pill-warn">Alerts: 0</span>
+      <div class="telemetry-strip" aria-live="polite">
+        <div class="strip-cell">
+          <span class="strip-label">ORCHESTRATOR</span>
+          <span id="mode-pill" class="strip-val">LANGGRAPH · OFFLINE</span>
+        </div>
+        <div class="strip-cell">
+          <span class="strip-label">VISION</span>
+          <span id="cv-pill" class="strip-val">OPENCV --</span>
+        </div>
+        <div class="strip-cell">
+          <span class="strip-label">FTS5 LATENCY</span>
+          <span id="fts-pill" class="strip-val accent-text">-- ms</span>
+        </div>
+        <div class="strip-cell">
+          <span class="strip-label">FRAMES / ALERTS</span>
+          <span class="strip-val">
+            <span id="frames-pill">0</span> / <span id="alerts-pill" class="accent-text">0</span>
+          </span>
+        </div>
       </div>
     </header>
 
-    <main class="container">
-      <!-- Control Bar -->
-      <section class="card control-bar" aria-label="Patrol Scenario Controls">
-        <div class="control-row">
-          <div class="field-group">
-            <label for="scenario-select">Drone Patrol Preset</label>
-            <select id="scenario-select" name="scenario">
-              <option value="midnight_perimeter_intrusion">Midnight Perimeter Intrusion</option>
-              <option value="day_delivery_garage">Day Delivery &amp; Garage Patrol</option>
-              <option value="emergency_multi_zone">Multi-Zone Emergency Patrol</option>
-            </select>
-          </div>
-
-          <div class="btn-group">
-            <button id="simulate-btn" class="btn btn-primary" type="button">
-              Load &amp; Analyze Patrol
-            </button>
-            <button id="play-btn" class="btn btn-secondary" type="button">
-              Play Timeline
-            </button>
-            <button id="prev-btn" class="btn btn-ghost" type="button" aria-label="Previous Frame">
-              Prev
-            </button>
-            <button id="next-btn" class="btn btn-ghost" type="button" aria-label="Next Frame">
-              Next
-            </button>
-            <button id="toggle-ingest-btn" class="btn btn-outline" type="button">
-              + Custom Frame
-            </button>
-          </div>
+    <main class="console-shell">
+      <!-- Single-Row Operational Control Bar -->
+      <section class="action-bar" aria-label="Patrol Scenario Controls">
+        <div class="control-select-wrap">
+          <label for="scenario-select" class="mono-label">PATROL STREAM</label>
+          <select id="scenario-select" name="scenario">
+            <option value="midnight_perimeter_intrusion">Midnight Perimeter Intrusion</option>
+            <option value="day_delivery_garage">Day Delivery &amp; Garage Patrol</option>
+            <option value="emergency_multi_zone">Multi-Zone Emergency Patrol</option>
+          </select>
         </div>
-        <p id="scenario-desc" class="muted-text"></p>
-      </section>
 
-      <!-- Collapsible Custom Frame & Telemetry Ingest Form -->
-      <section id="ingest-panel" class="card hidden" aria-label="Custom Telemetry and Frame Ingest">
-        <div class="panel-header">
-          <h2>Ingest Custom Telemetry + Video Frame (BR-1 / BR-5)</h2>
-          <button id="inject-sample-btn" class="btn btn-ghost btn-sm" type="button">
-            Load Prompt-Injection Test Sample
+        <div class="btn-row">
+          <button id="simulate-btn" class="btn btn-primary" type="button">RUN PATROL</button>
+          <button id="demo-mp4-btn" class="btn btn-outline-accent" type="button">
+            RUN OPENCV MP4
+          </button>
+          <button id="play-btn" class="btn btn-ghost" type="button">PLAY</button>
+          <button id="prev-btn" class="btn btn-ghost" type="button" aria-label="Previous Frame">
+            PREV
+          </button>
+          <button id="next-btn" class="btn btn-ghost" type="button" aria-label="Next Frame">
+            NEXT
+          </button>
+          <button id="toggle-upload-btn" class="btn btn-ghost" type="button">
+            UPLOAD MEDIA
+          </button>
+          <button id="toggle-ingest-btn" class="btn btn-ghost" type="button">
+            INJECT TEST
           </button>
         </div>
-        <form id="ingest-form" class="ingest-grid" novalidate>
-          <div class="field-group">
-            <label for="ingest-frame-id">Frame ID</label>
+      </section>
+      <p id="scenario-desc" class="stream-caption" aria-live="polite"></p>
+
+      <!-- Collapsible Drawer: OpenCV Video / Image Upload -->
+      <section id="upload-panel" class="drawer hidden" aria-label="Upload Video or Image Frame">
+        <div class="drawer-head">
+          <span class="stage-label"><em>UPLOAD /</em> REAL OPENCV VIDEO &amp; FRAME INGEST</span>
+          <button id="close-upload-btn" class="btn-text" type="button">CLOSE</button>
+        </div>
+        <form id="upload-form" class="drawer-grid" novalidate>
+          <div class="field">
+            <label for="upload-file" class="mono-label">MEDIA FILE (.MP4 / .JPG / .PNG)</label>
+            <input id="upload-file" type="file" accept="video/mp4,video/*,image/jpeg,image/png,image/*" required />
+          </div>
+          <div class="field">
+            <label for="upload-zone" class="mono-label">ZONE</label>
+            <input id="upload-zone" type="text" value="Main Gate" required />
+          </div>
+          <div class="field">
+            <label for="upload-battery" class="mono-label">BATTERY (%)</label>
+            <input id="upload-battery" type="number" min="0" max="100" value="76" required />
+          </div>
+          <div class="field field-wide">
+            <label for="upload-caption" class="mono-label">OPTIONAL CAPTION HINT (EMPTY = VLM / OPENCV AUTO)</label>
+            <input id="upload-caption" type="text" placeholder="Leave blank for Gemini Vision / HF BLIP / OpenCV caption" />
+          </div>
+          <div class="drawer-actions">
+            <button id="upload-submit-btn" class="btn btn-primary" type="submit">
+              ANALYZE WITH OPENCV + LANGGRAPH
+            </button>
+            <span id="upload-feedback" class="mono-feedback" aria-live="polite"></span>
+          </div>
+        </form>
+      </section>
+
+      <!-- Collapsible Drawer: Custom Telemetry & Prompt-Injection Test -->
+      <section id="ingest-panel" class="drawer hidden" aria-label="Custom Telemetry and Frame Ingest">
+        <div class="drawer-head">
+          <span class="stage-label"><em>GUARD /</em> CUSTOM TELEMETRY &amp; PROMPT-INJECTION TEST</span>
+          <div class="btn-row">
+            <button id="inject-sample-btn" class="btn btn-ghost btn-xs" type="button">
+              LOAD INJECTION SAMPLE
+            </button>
+            <button id="close-ingest-btn" class="btn-text" type="button">CLOSE</button>
+          </div>
+        </div>
+        <form id="ingest-form" class="drawer-grid" novalidate>
+          <div class="field">
+            <label for="ingest-frame-id" class="mono-label">FRAME ID</label>
             <input id="ingest-frame-id" type="text" value="custom-frame-101" required />
           </div>
-          <div class="field-group">
-            <label for="ingest-zone">Patrol Zone</label>
+          <div class="field">
+            <label for="ingest-zone" class="mono-label">PATROL ZONE</label>
             <input id="ingest-zone" type="text" value="Main Gate" required />
           </div>
-          <div class="field-group">
-            <label for="ingest-timestamp">UTC Timestamp (ISO-8601)</label>
+          <div class="field">
+            <label for="ingest-timestamp" class="mono-label">TIMESTAMP (UTC ISO)</label>
             <input id="ingest-timestamp" type="text" value="2026-12-19T00:01:00Z" required />
           </div>
-          <div class="field-group">
-            <label for="ingest-battery">Battery (%)</label>
+          <div class="field">
+            <label for="ingest-battery" class="mono-label">BATTERY (%)</label>
             <input id="ingest-battery" type="number" min="0" max="100" step="1" value="82" required />
           </div>
-          <div class="field-group">
-            <label for="ingest-altitude">Altitude (m)</label>
+          <div class="field">
+            <label for="ingest-altitude" class="mono-label">ALTITUDE (M)</label>
             <input id="ingest-altitude" type="number" min="0" max="500" step="0.5" value="24" required />
           </div>
-          <div class="field-group field-span-2">
-            <label for="ingest-caption">Frame Caption (Untrusted VLM Output)</label>
+          <div class="field field-wide">
+            <label for="ingest-caption" class="mono-label">RAW CAPTION (UNTRUSTED VLM OUTPUT)</label>
             <input
               id="ingest-caption"
               type="text"
@@ -96,239 +152,286 @@
               required
             />
           </div>
-          <div class="ingest-actions">
+          <div class="drawer-actions">
             <button id="ingest-submit-btn" class="btn btn-primary" type="submit">
-              Ingest &amp; Evaluate Rules
+              INGEST VIA LANGGRAPH
             </button>
-            <span id="ingest-feedback" class="feedback-text" aria-live="polite"></span>
+            <span id="ingest-feedback" class="mono-feedback" aria-live="polite"></span>
           </div>
         </form>
       </section>
 
-      <!-- Executive 1-Sentence Video Summary -->
-      <section class="card summary-banner" aria-label="Executive Video Summary">
-        <div class="panel-header">
-          <h2>1-Sentence Executive Patrol Summary (BR-6)</h2>
-          <div class="badge-row">
-            <span id="summary-severity-badge" class="severity-badge sev-low">LOW</span>
-            <span id="summary-steps-badge" class="pill">Steps: 0/4</span>
-          </div>
-        </div>
-        <p id="executive-summary" class="summary-text" aria-live="polite">
-          Loading patrol telemetry summary...
-        </p>
-        <div id="recommendations-list" class="recommendations-row"></div>
-      </section>
+      <!-- Main Asymmetric Split Console -->
+      <div class="split-grid">
+        <!-- LEFT PANE: 01/ COLLECT & PERCEIVE + 02/ UNDERSTAND & CODE INSPECTOR -->
+        <div class="pane pane-left">
+          <section class="panel" aria-label="Optical Feed and Perimeter Map">
+            <div class="panel-head">
+              <span class="stage-label"><em>01/</em> COLLECT &amp; PERCEIVE</span>
+              <div class="meta-inline">
+                <span id="frame-counter" class="mono-meta">FRAME 0 / 0</span>
+                <span id="active-frame-sev" class="sev-tag sev-low">LOW</span>
+              </div>
+            </div>
 
-      <!-- Main 3-Column Operations Grid -->
-      <div class="ops-grid">
-        <!-- Column 1: Tactical Telemetry Map & Active Frame -->
-        <section class="card" aria-label="Live Drone Telemetry and Sector Map">
-          <div class="panel-header">
-            <h2>Live Telemetry &amp; Sector Map</h2>
-            <span id="frame-counter" class="pill">Frame 0 / 0</span>
-          </div>
+            <div class="perception-row">
+              <!-- Real OpenCV-Annotated Frame Feed -->
+              <div class="media-box">
+                <img
+                  id="active-frame-img"
+                  alt="OpenCV-annotated drone camera frame"
+                  loading="eager"
+                />
+                <div id="media-empty" class="media-empty hidden">NO FRAME IMAGE</div>
+              </div>
 
-          <div class="map-wrapper">
-            <svg
-              id="sector-map"
-              viewBox="0 0 420 260"
-              role="img"
-              aria-label="Campus perimeter drone sector map"
-            >
-              <rect x="4" y="4" width="412" height="252" rx="10" class="map-bg" />
-              <rect x="18" y="18" width="384" height="224" rx="6" class="perimeter-fence" />
+              <!-- Monochrome CAD Perimeter Map -->
+              <div class="map-box">
+                <svg
+                  id="sector-map"
+                  viewBox="0 0 420 260"
+                  role="img"
+                  aria-label="Campus perimeter drone sector map"
+                >
+                  <rect x="0" y="0" width="420" height="260" class="map-bg" />
+                  <g class="map-grid">
+                    <line x1="0" y1="65" x2="420" y2="65" />
+                    <line x1="0" y1="130" x2="420" y2="130" />
+                    <line x1="0" y1="195" x2="420" y2="195" />
+                    <line x1="105" y1="0" x2="105" y2="260" />
+                    <line x1="210" y1="0" x2="210" y2="260" />
+                    <line x1="315" y1="0" x2="315" y2="260" />
+                  </g>
+                  <rect x="20" y="20" width="380" height="220" class="perimeter-fence" />
 
-              <!-- Animated Drone Reticle (rendered below zone labels for readability) -->
-              <g id="drone-marker" transform="translate(210,215)">
-                <circle r="18" class="drone-pulse" />
-                <circle r="7" class="drone-core" />
-                <line x1="-13" y1="0" x2="13" y2="0" class="drone-cross" />
-                <line x1="0" y1="-13" x2="0" y2="13" class="drone-cross" />
-              </g>
+                  <g id="drone-marker" transform="translate(210,215)">
+                    <rect x="-14" y="-14" width="28" height="28" class="drone-box" />
+                    <circle r="4" class="drone-core" />
+                    <line x1="-20" y1="0" x2="20" y2="0" class="drone-cross" />
+                    <line x1="0" y1="-20" x2="0" y2="20" class="drone-cross" />
+                  </g>
 
-              <!-- Zone Nodes -->
-              <g class="zone-node" data-zone="North Perimeter" transform="translate(210,36)">
-                <circle r="10" />
-                <text y="22">North Perimeter</text>
-              </g>
-              <g class="zone-node" data-zone="Restricted Vault" transform="translate(95,95)">
-                <circle r="11" class="zone-restricted" />
-                <text y="23">Restricted Vault</text>
-              </g>
-              <g class="zone-node" data-zone="Loading Dock" transform="translate(320,90)">
-                <circle r="10" />
-                <text y="22">Loading Dock</text>
-              </g>
-              <g class="zone-node" data-zone="East Courtyard" transform="translate(335,165)">
-                <circle r="10" />
-                <text y="22">East Courtyard</text>
-              </g>
-              <g class="zone-node" data-zone="Substation" transform="translate(75,165)">
-                <circle r="11" class="zone-restricted" />
-                <text y="22">Substation</text>
-              </g>
-              <g class="zone-node" data-zone="Helipad" transform="translate(210,125)">
-                <circle r="10" />
-                <text y="22">Helipad</text>
-              </g>
-              <g class="zone-node" data-zone="Main Gate" transform="translate(210,215)">
-                <circle r="11" />
-                <text y="22">Main Gate</text>
-              </g>
-              <g class="zone-node" data-zone="South Garage" transform="translate(115,215)">
-                <circle r="10" />
-                <text y="22">South Garage</text>
-              </g>
-            </svg>
-          </div>
+                  <g class="zone-node" data-zone="North Perimeter" transform="translate(210,38)">
+                    <circle r="5" />
+                    <text y="16">NORTH PERIM</text>
+                  </g>
+                  <g class="zone-node" data-zone="Restricted Vault" transform="translate(95,95)">
+                    <rect x="-5" y="-5" width="10" height="10" class="zone-restricted" />
+                    <text y="18">VAULT [R]</text>
+                  </g>
+                  <g class="zone-node" data-zone="Loading Dock" transform="translate(320,90)">
+                    <circle r="5" />
+                    <text y="16">LOADING DOCK</text>
+                  </g>
+                  <g class="zone-node" data-zone="East Courtyard" transform="translate(335,165)">
+                    <circle r="5" />
+                    <text y="16">EAST COURT</text>
+                  </g>
+                  <g class="zone-node" data-zone="Substation" transform="translate(75,165)">
+                    <rect x="-5" y="-5" width="10" height="10" class="zone-restricted" />
+                    <text y="18">SUBSTATION [R]</text>
+                  </g>
+                  <g class="zone-node" data-zone="Helipad" transform="translate(210,128)">
+                    <circle r="5" />
+                    <text y="16">HELIPAD</text>
+                  </g>
+                  <g class="zone-node" data-zone="Main Gate" transform="translate(210,215)">
+                    <circle r="5" />
+                    <text y="24">MAIN GATE</text>
+                  </g>
+                  <g class="zone-node" data-zone="South Garage" transform="translate(115,215)">
+                    <circle r="5" />
+                    <text y="24">S. GARAGE</text>
+                  </g>
+                </svg>
+              </div>
+            </div>
 
-          <dl class="telemetry-stats">
-            <div>
-              <dt>Drone ID</dt>
-              <dd id="tel-drone">--</dd>
-            </div>
-            <div>
-              <dt>Active Zone</dt>
-              <dd id="tel-zone">--</dd>
-            </div>
-            <div>
-              <dt>Timestamp (UTC)</dt>
-              <dd id="tel-time">--</dd>
-            </div>
-            <div>
-              <dt>Coordinates</dt>
-              <dd id="tel-coords">--</dd>
-            </div>
-            <div>
-              <dt>Altitude</dt>
-              <dd id="tel-alt">--</dd>
-            </div>
-            <div>
-              <dt>Battery</dt>
-              <dd id="tel-batt">--</dd>
-            </div>
-          </dl>
+            <!-- 4-Column Hairline Telemetry Metrics -->
+            <dl class="metric-strip">
+              <div class="metric-cell">
+                <dt>DRONE / ZONE</dt>
+                <dd id="tel-drone">--</dd>
+                <span id="tel-zone" class="metric-sub">--</span>
+              </div>
+              <div class="metric-cell">
+                <dt>UTC / COORDS</dt>
+                <dd><span id="tel-time">--</span></dd>
+                <span id="tel-coords" class="metric-sub">--</span>
+              </div>
+              <div class="metric-cell">
+                <dt>ALT / BATTERY</dt>
+                <dd><span id="tel-alt">--</span> · <span id="tel-batt">--</span></dd>
+                <div class="meter-track"><div id="batt-bar" class="meter-fill" style="width: 0%"></div></div>
+              </div>
+              <div class="metric-cell">
+                <dt>OPENCV MOTION / HSV</dt>
+                <dd><span id="tel-motion">--</span> · <span id="tel-color">--</span></dd>
+                <div class="meter-track"><div id="motion-bar" class="meter-fill" style="width: 0%"></div></div>
+              </div>
+            </dl>
 
-          <div class="active-frame-box">
-            <div class="panel-header">
-              <strong id="active-frame-id">No frame selected</strong>
-              <span id="active-frame-sev" class="severity-badge sev-low">LOW</span>
+            <div class="frame-detail">
+              <div class="detail-head">
+                <strong id="active-frame-id" class="mono-meta">NO FRAME SELECTED</strong>
+                <span id="caption-source-tag" class="mono-tag">--</span>
+              </div>
+              <p id="active-frame-caption" class="caption-line">
+                Select a patrol preset or run the OpenCV MP4 demo to inspect frames.
+              </p>
+              <div id="active-frame-entities" class="tag-row"></div>
+              <div id="active-frame-notes" class="notes-stack"></div>
             </div>
-            <p id="active-frame-caption" class="caption-text">
-              Select a patrol preset to view synchronized frames and telemetry.
+          </section>
+
+          <!-- 02/ UNDERSTAND: 1-Sentence Summary -->
+          <section class="panel" aria-label="Executive Video Summary">
+            <div class="panel-head">
+              <span class="stage-label"><em>02/</em> UNDERSTAND — EXECUTIVE SUMMARY</span>
+              <div class="meta-inline">
+                <span id="summary-steps-badge" class="mono-meta">STEPS 0/4</span>
+                <span id="summary-severity-badge" class="sev-tag sev-low">LOW</span>
+              </div>
+            </div>
+            <p id="executive-summary" class="summary-serif" aria-live="polite">
+              Initializing telemetry and LangGraph analyst state…
             </p>
-            <div id="active-frame-entities" class="chip-row"></div>
-            <div id="active-frame-notes" class="notes-list"></div>
-          </div>
-        </section>
+            <div id="recommendations-list" class="rec-list"></div>
+          </section>
 
-        <!-- Column 2: Security & Safety Alert Feed -->
-        <section class="card" aria-label="Security and Safety Alerts">
-          <div class="panel-header">
-            <h2>Alert Feed &amp; Actions (BR-3)</h2>
-            <div class="field-inline">
-              <label for="alert-severity-filter">Severity</label>
-              <select id="alert-severity-filter">
-                <option value="">ALL</option>
-                <option value="CRITICAL">CRITICAL</option>
-                <option value="HIGH">HIGH</option>
-                <option value="MEDIUM">MEDIUM</option>
-                <option value="LOW">LOW</option>
-              </select>
+          <!-- Interactive Code-Like Inspector -->
+          <section class="panel inspector-panel" aria-label="Interactive Pipeline Inspector">
+            <div class="panel-head inspector-head">
+              <div class="tab-bar" role="tablist" aria-label="Inspector views">
+                <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="trace">
+                  LANGGRAPH TRACE
+                </button>
+                <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="vision">
+                  OPENCV VISION JSON
+                </button>
+                <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="payload">
+                  TELEMETRY JSON
+                </button>
+                <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="guard">
+                  GUARD DIFF
+                </button>
+              </div>
+              <span id="inspector-badge" class="mono-tag">ACTIVE NODE LOG</span>
             </div>
-          </div>
-          <div id="alerts-container" class="scroll-list" aria-live="polite"></div>
-        </section>
 
-        <!-- Column 3: FTS5 Frame Search + Follow-Up Analyst Q&A -->
-        <section class="card" aria-label="Frame Index Search and Analyst Q and A">
-          <div class="panel-header">
-            <h2>Frame Index Search (SQLite FTS5)</h2>
-            <span id="search-latency" class="pill pill-ok">-- ms</span>
-          </div>
+            <div id="pipeline-nodes" class="node-strip" aria-label="LangGraph execution path"></div>
+            <pre id="code-inspector" class="code-surface"><code>{}</code></pre>
+          </section>
+        </div>
 
-          <form id="search-form" class="search-row">
-            <div class="field-group grow">
-              <label for="search-input">Search Objects, Zones, or Natural Queries</label>
+        <!-- RIGHT PANE: 03/ ACT (ALERTS) + 04/ INDEX & QUERY (FTS5 + LANGGRAPH Q&A) -->
+        <div class="pane pane-right">
+          <section class="panel" aria-label="Security and Safety Alerts">
+            <div class="panel-head">
+              <span class="stage-label"><em>03/</em> ACT — ALERTS</span>
+              <div class="meta-inline">
+                <span id="alert-count-badge" class="count-chip">0</span>
+                <label for="alert-severity-filter" class="sr-only">Filter alert severity</label>
+                <select id="alert-severity-filter" class="select-compact">
+                  <option value="">ALL</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                  <option value="LOW">LOW</option>
+                </select>
+              </div>
+            </div>
+            <div id="alerts-container" class="alert-table" aria-live="polite"></div>
+          </section>
+
+          <section class="panel" aria-label="Frame Index Search">
+            <div class="panel-head">
+              <span class="stage-label"><em>04/</em> INDEX — SQLITE FTS5</span>
+              <span id="search-latency" class="mono-meta accent-text">-- ms</span>
+            </div>
+
+            <form id="search-form" class="inline-search">
+              <label for="search-input" class="sr-only">Search objects, zones, or natural queries</label>
               <input
                 id="search-input"
                 type="search"
-                placeholder='Try: "show all truck events" or "loitering"'
+                placeholder='show all truck events, loitering, vault…'
               />
+              <button id="search-btn" class="btn btn-ghost" type="submit">QUERY</button>
+            </form>
+
+            <div class="filter-bar">
+              <label for="time-window-filter" class="mono-label">UTC WINDOW</label>
+              <select id="time-window-filter" class="select-compact">
+                <option value="">All Times</option>
+                <option value="2026-12-19T00:00:00Z|2026-12-19T00:15:00Z">
+                  00:00–00:15 UTC
+                </option>
+                <option value="2026-12-19T00:00:00Z|2026-12-19T05:00:00Z">
+                  00:00–05:00 UTC
+                </option>
+                <option value="2026-12-19T08:00:00Z|2026-12-19T12:00:00Z">
+                  08:00–12:00 UTC
+                </option>
+                <option value="2026-12-19T12:00:00Z|2026-12-19T18:00:00Z">
+                  12:00–18:00 UTC
+                </option>
+              </select>
             </div>
-            <button id="search-btn" class="btn btn-primary" type="submit">Search</button>
-          </form>
 
-          <div class="field-group filter-row">
-            <label for="time-window-filter">Time Window (UTC)</label>
-            <select id="time-window-filter">
-              <option value="">All Times</option>
-              <option value="2026-12-19T00:00:00Z|2026-12-19T00:15:00Z">
-                00:00–00:15 UTC (Early Midnight)
-              </option>
-              <option value="2026-12-19T00:00:00Z|2026-12-19T05:00:00Z">
-                00:00–05:00 UTC (Midnight Watch)
-              </option>
-              <option value="2026-12-19T08:00:00Z|2026-12-19T12:00:00Z">
-                08:00–12:00 UTC (Morning)
-              </option>
-              <option value="2026-12-19T12:00:00Z|2026-12-19T18:00:00Z">
-                12:00–18:00 UTC (Afternoon)
-              </option>
-            </select>
-          </div>
+            <div class="quick-tags">
+              <button class="chip-btn" type="button" data-query="">all</button>
+              <button class="chip-btn" type="button" data-query="show all truck events">truck</button>
+              <button class="chip-btn" type="button" data-query="loitering">loitering</button>
+              <button class="chip-btn" type="button" data-query="blue Ford F150">blue Ford F150</button>
+              <button class="chip-btn" type="button" data-query="vault">vault</button>
+            </div>
 
-          <div class="chip-row quick-chips">
-            <button class="chip-btn" type="button" data-query="">All Frames</button>
-            <button class="chip-btn" type="button" data-query="show all truck events">
-              Truck Events
-            </button>
-            <button class="chip-btn" type="button" data-query="loitering">Loitering</button>
-            <button class="chip-btn" type="button" data-query="blue Ford F150">Blue Ford F150</button>
-            <button class="chip-btn" type="button" data-query="vault">Restricted Vault</button>
-          </div>
+            <div id="frames-results" class="frame-table"></div>
+          </section>
 
-          <div id="frames-results" class="scroll-list compact-list"></div>
-        </section>
+          <section class="panel" aria-label="LangGraph Follow-Up Q and A">
+            <div class="panel-head">
+              <span class="stage-label"><em>AGENT /</em> LANGGRAPH Q&amp;A</span>
+              <span id="qa-meta" class="mono-meta">MAX 4 STEPS</span>
+            </div>
+
+            <form id="qa-form" class="inline-search">
+              <label for="qa-input" class="sr-only">Ask a grounded question about this patrol</label>
+              <input
+                id="qa-input"
+                type="text"
+                placeholder="What objects were in the video?"
+              />
+              <button id="qa-btn" class="btn btn-primary" type="submit">ASK</button>
+            </form>
+
+            <div class="quick-tags">
+              <button class="qa-chip-btn" type="button" data-question="What objects were in the video?">
+                What objects were in the video?
+              </button>
+              <button
+                class="qa-chip-btn"
+                type="button"
+                data-question="What are the highest risk alerts and recommended actions?"
+              >
+                Highest risk alerts?
+              </button>
+              <button
+                class="qa-chip-btn"
+                type="button"
+                data-question="Did the blue Ford F150 repeat today?"
+              >
+                Repeat Ford F150?
+              </button>
+            </div>
+
+            <div id="qa-answer-box" class="qa-box" aria-live="polite">
+              Ask a question to invoke the bounded LangGraph tool-calling analyst.
+            </div>
+          </section>
+        </div>
       </div>
-
-      <!-- Full-Width Follow-Up Analyst Q&A Card -->
-      <section class="card qa-panel" aria-label="Security Analyst Follow-Up Q and A">
-        <div class="panel-header">
-          <h2>Security Analyst Follow-Up Q&amp;A (BR-5 / BR-6)</h2>
-          <span id="qa-meta" class="pill">Max Steps: 4</span>
-        </div>
-
-        <form id="qa-form" class="search-row">
-          <div class="field-group grow">
-            <label for="qa-input">Ask a grounded question about this patrol</label>
-            <input
-              id="qa-input"
-              type="text"
-              placeholder="What objects were in the video?"
-            />
-          </div>
-          <button id="qa-btn" class="btn btn-secondary" type="submit">Ask Agent</button>
-        </form>
-
-        <div class="chip-row quick-chips">
-          <button class="qa-chip-btn" type="button" data-question="What objects were in the video?">
-            What objects were in the video?
-          </button>
-          <button
-            class="qa-chip-btn"
-            type="button"
-            data-question="What are the highest risk alerts and recommended actions?"
-          >
-            Highest risk alerts?
-          </button>
-        </div>
-
-        <div id="qa-answer-box" class="qa-answer" aria-live="polite">
-          Ask a question to query the bounded Security Analyst Agent.
-        </div>
-      </section>
     </main>
 
     <script src="/static/app.js"></script>
