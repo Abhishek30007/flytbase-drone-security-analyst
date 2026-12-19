@@ -139,6 +139,14 @@
               <rect x="4" y="4" width="412" height="252" rx="10" class="map-bg" />
               <rect x="18" y="18" width="384" height="224" rx="6" class="perimeter-fence" />
 
+              <!-- Animated Drone Reticle (rendered below zone labels for readability) -->
+              <g id="drone-marker" transform="translate(210,215)">
+                <circle r="18" class="drone-pulse" />
+                <circle r="7" class="drone-core" />
+                <line x1="-13" y1="0" x2="13" y2="0" class="drone-cross" />
+                <line x1="0" y1="-13" x2="0" y2="13" class="drone-cross" />
+              </g>
+
               <!-- Zone Nodes -->
               <g class="zone-node" data-zone="North Perimeter" transform="translate(210,36)">
                 <circle r="10" />
@@ -171,14 +179,6 @@
               <g class="zone-node" data-zone="South Garage" transform="translate(115,215)">
                 <circle r="10" />
                 <text y="22">South Garage</text>
-              </g>
-
-              <!-- Animated Drone Reticle -->
-              <g id="drone-marker" transform="translate(210,215)">
-                <circle r="18" class="drone-pulse" />
-                <circle r="7" class="drone-core" />
-                <line x1="-13" y1="0" x2="13" y2="0" class="drone-cross" />
-                <line x1="0" y1="-13" x2="0" y2="13" class="drone-cross" />
               </g>
             </svg>
           </div>
@@ -260,6 +260,25 @@
             <button id="search-btn" class="btn btn-primary" type="submit">Search</button>
           </form>
 
+          <div class="field-group filter-row">
+            <label for="time-window-filter">Time Window (UTC)</label>
+            <select id="time-window-filter">
+              <option value="">All Times</option>
+              <option value="2026-12-19T00:00:00Z|2026-12-19T00:15:00Z">
+                00:00–00:15 UTC (Early Midnight)
+              </option>
+              <option value="2026-12-19T00:00:00Z|2026-12-19T05:00:00Z">
+                00:00–05:00 UTC (Midnight Watch)
+              </option>
+              <option value="2026-12-19T08:00:00Z|2026-12-19T12:00:00Z">
+                08:00–12:00 UTC (Morning)
+              </option>
+              <option value="2026-12-19T12:00:00Z|2026-12-19T18:00:00Z">
+                12:00–18:00 UTC (Afternoon)
+              </option>
+            </select>
+          </div>
+
           <div class="chip-row quick-chips">
             <button class="chip-btn" type="button" data-query="">All Frames</button>
             <button class="chip-btn" type="button" data-query="show all truck events">
@@ -271,44 +290,45 @@
           </div>
 
           <div id="frames-results" class="scroll-list compact-list"></div>
-
-          <hr class="divider" />
-
-          <div class="panel-header">
-            <h2>Security Analyst Follow-Up Q&amp;A (BR-5 / BR-6)</h2>
-            <span id="qa-meta" class="pill">Max Steps: 4</span>
-          </div>
-
-          <form id="qa-form" class="search-row">
-            <div class="field-group grow">
-              <label for="qa-input">Ask a grounded question about this patrol</label>
-              <input
-                id="qa-input"
-                type="text"
-                placeholder="What objects were in the video?"
-              />
-            </div>
-            <button id="qa-btn" class="btn btn-secondary" type="submit">Ask Agent</button>
-          </form>
-
-          <div class="chip-row quick-chips">
-            <button class="qa-chip-btn" type="button" data-question="What objects were in the video?">
-              What objects were in the video?
-            </button>
-            <button
-              class="qa-chip-btn"
-              type="button"
-              data-question="What are the highest risk alerts and recommended actions?"
-            >
-              Highest risk alerts?
-            </button>
-          </div>
-
-          <div id="qa-answer-box" class="qa-answer" aria-live="polite">
-            Ask a question to query the bounded Security Analyst Agent.
-          </div>
         </section>
       </div>
+
+      <!-- Full-Width Follow-Up Analyst Q&A Card -->
+      <section class="card qa-panel" aria-label="Security Analyst Follow-Up Q and A">
+        <div class="panel-header">
+          <h2>Security Analyst Follow-Up Q&amp;A (BR-5 / BR-6)</h2>
+          <span id="qa-meta" class="pill">Max Steps: 4</span>
+        </div>
+
+        <form id="qa-form" class="search-row">
+          <div class="field-group grow">
+            <label for="qa-input">Ask a grounded question about this patrol</label>
+            <input
+              id="qa-input"
+              type="text"
+              placeholder="What objects were in the video?"
+            />
+          </div>
+          <button id="qa-btn" class="btn btn-secondary" type="submit">Ask Agent</button>
+        </form>
+
+        <div class="chip-row quick-chips">
+          <button class="qa-chip-btn" type="button" data-question="What objects were in the video?">
+            What objects were in the video?
+          </button>
+          <button
+            class="qa-chip-btn"
+            type="button"
+            data-question="What are the highest risk alerts and recommended actions?"
+          >
+            Highest risk alerts?
+          </button>
+        </div>
+
+        <div id="qa-answer-box" class="qa-answer" aria-live="polite">
+          Ask a question to query the bounded Security Analyst Agent.
+        </div>
+      </section>
     </main>
 
     <script src="/static/app.js"></script>

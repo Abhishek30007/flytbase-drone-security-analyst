@@ -363,10 +363,14 @@ input[aria-invalid="true"] {
 }
 
 .zone-node text {
-  fill: #cbd5e1;
+  fill: #e2e8f0;
   font-size: 10px;
   text-anchor: middle;
   font-weight: 600;
+  paint-order: stroke;
+  stroke: #0b1324;
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
 }
 
 .drone-pulse {
@@ -457,7 +461,7 @@ input[aria-invalid="true"] {
 }
 
 .compact-list {
-  max-height: 235px;
+  max-height: 410px;
 }
 
 .alert-card,
@@ -498,6 +502,11 @@ input[aria-invalid="true"] {
   gap: 8px;
   align-items: flex-end;
   margin-bottom: 8px;
+}
+
+.filter-row {
+  margin-bottom: 8px;
+  min-width: 0;
 }
 
 .chip-btn,

@@ -228,14 +228,37 @@ function renderSummary(summary) {
     .join("");
 }
 
-async function refreshAll(searchQuery = "") {
+function buildFramesQueryUrl(query = "", timeWindowValue = "") {
+  const params = new URLSearchParams();
+  const trimmed = String(query || "").trim();
+  if (trimmed) {
+    params.set("q", trimmed);
+  }
+  if (timeWindowValue) {
+    const [startTime, endTime] = String(timeWindowValue).split("|");
+    if (startTime) params.set("start_time", startTime);
+    if (endTime) params.set("end_time", endTime);
+  }
+  const qs = params.toString();
+  return `/api/frames${qs ? `?${qs}` : ""}`;
+}
+
+async function runFrameSearch() {
+  const q = document.getElementById("search-input").value.trim();
+  const timeWindow = document.getElementById("time-window-filter").value;
+  const res = await fetchJson(buildFramesQueryUrl(q, timeWindow));
+  renderFrameResults(res.frames || [], res.query_ms || 0);
+}
+
+async function refreshAll(searchQuery = "", timeWindowValue = "") {
+  const hasFilter = Boolean(String(searchQuery || "").trim() || timeWindowValue);
   const [framesRes, alertsRes, summaryRes] = await Promise.all([
-    fetchJson(`/api/frames${searchQuery ? `?q=${encodeURIComponent(searchQuery)}` : ""}`),
+    fetchJson(buildFramesQueryUrl(searchQuery, timeWindowValue)),
     fetchJson("/api/alerts"),
     fetchJson("/api/summary"),
   ]);
 
-  if (!searchQuery) {
+  if (!hasFilter) {
     state.frames = framesRes.frames || [];
     document.getElementById("frames-pill").textContent = `Frames: ${state.frames.length}`;
     if (state.activeIndex >= state.frames.length) {
@@ -266,6 +289,7 @@ async function runSelectedScenario() {
   state.activeVideoId = res.video_id;
   state.activeIndex = 0;
   document.getElementById("search-input").value = "";
+  document.getElementById("time-window-filter").value = "";
   await refreshAll();
 }
 
@@ -327,17 +351,16 @@ async function init() {
 
   document.getElementById("search-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const q = document.getElementById("search-input").value.trim();
-    const res = await fetchJson(`/api/frames${q ? `?q=${encodeURIComponent(q)}` : ""}`);
-    renderFrameResults(res.frames || [], res.query_ms || 0);
+    await runFrameSearch();
   });
+
+  document.getElementById("time-window-filter").addEventListener("change", runFrameSearch);
 
   document.querySelectorAll(".chip-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const q = btn.getAttribute("data-query") || "";
       document.getElementById("search-input").value = q;
-      const res = await fetchJson(`/api/frames${q ? `?q=${encodeURIComponent(q)}` : ""}`);
-      renderFrameResults(res.frames || [], res.query_ms || 0);
+      await runFrameSearch();
     });
   });
 
