@@ -27,9 +27,10 @@ Redesigned against a live audit of `https://flytbase.com/` (matte charcoal `#0D0
 Portal: `https://eval.lifeatflytbase.com/assignment/d9ff9173-62d1-4cb6-a712-0ceda7ae41ca`  
 Deadline: **Sunday, 20 December 2026 at 01:58 AM IST**
 
-1. **Link 1 — Live Deployed Prototype URL** *(not a GitHub repo link)*:
-   - Vercel login & GitHub login tabs are ready in the built-in browser (or run `cd flytbase_assignment && npx vercel login && npx vercel --prod` using your logged-in Chrome browser).
-   - Optional env vars: `GEMINI_API_KEY` (live Gemini 2.5 Flash Vision + Q&A), `HF_TOKEN` (Hugging Face BLIP captioning API). Deterministic OpenCV + LangGraph works with zero keys.
+1. **Link 1 — Live Deployed Prototype URL (VERIFIED LIVE):**
+   - **`https://flytbase-drone-security-analyst.vercel.app/`** (Vercel Production, commit `eeb87fb`, `0` console errors, `0` failed requests, `FRAMES / ALERTS: 5 / 5`, `0.35 ms` FTS5, `cv2-mp4-02` OpenCV JPEG `6.1% · BLUE` served HTTP `200`).
+   - GitHub Repository: `https://github.com/Abhishek30007/flytbase-drone-security-analyst` (CI passing).
+   - Optional env vars in Vercel Project Settings: `GEMINI_API_KEY` (live Gemini 2.5 Flash Vision + Q&A), `HF_TOKEN` (Hugging Face BLIP captioning API). Deterministic OpenCV + LangGraph runs with zero keys.
 2. **Link 2 — Written Report (Public Google Doc)**:
    - `https://docs.google.com/document/d/165yIcG_2O-ancB6sVXVL7oprWYURybTMd69I6Sf78As/edit?usp=sharing` (`Anyone with the link can view`).
 3. **Link 3 — 5–8 Minute Own-Voice Screen Recording**:
