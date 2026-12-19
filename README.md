@@ -1,73 +1,56 @@
-# FlytBase Agentic AI — Drone Security Analyst
+# FlytBase Drone Security Analyst Console
 
-An agentic drone security operations platform that ingests paired drone telemetry and video frame captions, normalizes entities across patrols, evaluates deterministic perimeter safety rules, indexes frames in **SQLite FTS5** for sub-50ms search, and provides a bounded hybrid Security Analyst Agent for 1-sentence executive summaries and grounded follow-up Q&A.
+Autonomous Drone Security Analyst built with **FastAPI**, **OpenCV (`cv2`)**, **LangGraph `StateGraph`**, **LangChain `@tool`s**, **SQLite `FTS5`**, and a **FlytBase-inspired anti-slop technical console** (`Lora` + `Geist` + `Geist Mono`, obsidian `#0D0D0D`, burnt orange `#D85A26`).
 
----
+## Core Capabilities
 
-## Core Capabilities (`BR-1`..`BR-7`)
+- **Real OpenCV Computer Vision & MP4 Pipeline (`backend/app/vision.py`)**:
+  - `POST /api/demo-video-ingest` — synthesizes a 5-frame drone patrol MP4 via `cv2.VideoWriter`, decodes it via `cv2.VideoCapture`, runs `absdiff` motion scoring + `Canny` contour bounding boxes + chromatic-priority HSV color detection, and indexes annotated JPEG frames.
+  - `POST /api/ingest-video` & `POST /api/ingest-frame-image` — multipart upload endpoints for real `.mp4`/`.jpg`/`.png` files.
+  - `GET /api/frames/{frame_id}/image` — serves OpenCV-annotated JPEG frames.
+- **Multimodal Vision Adapter**: Supports **Gemini 2.5 Flash Vision** (`GEMINI_API_KEY`), **Hugging Face Inference API (`Salesforce/blip-image-captioning-large`)** (`HF_TOKEN`), and deterministic **OpenCV hybrid** captions offline.
+- **LangGraph + LangChain Bounded Agent (`backend/app/agent.py`)**:
+  - **Ingest Graph** (`5` nodes): `guard_node -> vision_node -> entity_memory_node -> safety_rules_node -> persist_index_node` with real `duration_ms` trace logs.
+  - **Q&A Graph** (`3` nodes, capped at `max_steps <= 4`): invokes real LangChain `@tool`s (`search_frames_fts5`, `list_security_alerts`, `get_entity_daily_history`) and returns cited frame IDs + tool trace.
+- **Sub-50ms SQLite `FTS5` Frame Index (`backend/app/index.py`)**: Natural-language stop-word tokenization + Porter stemming + UTC time-window filtering (`0.31–0.61 ms` observed).
+- **Prompt-Injection Guard (`backend/app/guard.py`)**: Strips adversarial instructions, wraps captions in `<untrusted_frame_data>` XML delimiters, raises `PROMPT_INJECTION_ATTEMPT` alerts, and displays raw-vs-sanitized payloads in the `GUARD DIFF` tab.
+- **Interactive Technical Console (`backend/static/`)**: Real OpenCV annotated feed beside a monochrome CAD perimeter map, 4-column telemetry strip, hairline alert feed, and 4-tab code inspector (`LANGGRAPH TRACE`, `OPENCV VISION JSON`, `TELEMETRY JSON`, `GUARD DIFF`).
 
-- **Strict Telemetry & Frame Validation (`BR-1`)**: Pydantic v2 validation for `timestamp`, `zone`, `lat`/`lon`, `altitude_m`, `battery_pct`, and `frame` captions.
-- **Entity Normalization & Daily Repeat Context (`BR-2`)**: Normalizes vehicles (e.g., `"blue Ford F-150"` -> `"blue Ford F150"`), people, and notable objects, tracking repeat entries across the day (`"Blue Ford F150 entered twice today"`).
-- **Deterministic Safety & Perimeter Alert Engine (`BR-3`)**: Fires zero-hallucination alerts with actionable recommendations for midnight loitering (`00:00–05:00`, e.g. `"Person loitering at main gate, 00:01."`), restricted zone breaches (`Restricted Vault`, `Substation`), repeat vehicle entries, low drone battery (`<=20%`), and altitude anomalies.
-- **Sub-50ms SQLite FTS5 Frame Index (`BR-4`)**: Porter-stemmed full-text + B-tree indexed frame search supporting natural queries (`"show all truck events"`) and time-window/zone/severity filters in `<1ms` locally.
-- **Prompt-Injection Defense & Bounded Agent Loop (`BR-5`)**: Neutralizes adversarial instructions in untrusted captions (`guard.py`), isolates captions in `<untrusted_frame_data>` delimiters, enforces `max_steps` bounds, and runs seamlessly offline or with optional `GEMINI_API_KEY`.
-- **Responsive SOC Web Dashboard (`BR-6`)**: Served directly at `/` with interactive SVG sector map, live timeline playback, custom ingest + prompt-injection test form, alert feed, FTS5 search, 1-sentence executive summary, and grounded Q&A.
-
----
-
-## Quickstart (Local Development)
+## Quick Local Run
 
 ```bash
-# 1. Create and activate Python 3.11 virtual environment
-uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python -r requirements-dev.txt
-
-# 2. Run test suite, linter, and strict type checks
-.venv/bin/pytest -v
-.venv/bin/ruff check backend api tests
-.venv/bin/mypy backend/app
-
-# 3. Start the live dashboard + API server
-PYTHONPATH=backend .venv/bin/uvicorn app.main:app --reload --port 8000
+cd flytbase_assignment
+uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt
+.venv/bin/uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8099
 ```
 
-Open **http://127.0.0.1:8000** in your browser.  
-*(Optional)* Copy `.env.example` to `.env` and set `GEMINI_API_KEY` to enable Gemini-hybrid phrasing alongside deterministic rules.
+Open `http://127.0.0.1:8099`. Optional environment variables (see `.env.example`): `GEMINI_API_KEY`, `HF_TOKEN`, `FLYTBASE_DB_PATH`.
 
----
+## Verification
 
-## API Endpoints
+```bash
+node --check backend/static/app.js
+.venv/bin/pytest -q
+.venv/bin/ruff check backend api tests
+.venv/bin/mypy backend/app
+```
 
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/` | Security Analyst Web Dashboard UI |
-| `GET` | `/api/health` | Service status, active inference mode, indexed frame count |
-| `GET` | `/api/scenarios` | List the 3 built-in drone patrol presets |
-| `POST` | `/api/simulate` | Load & analyze a preset (`day_delivery_garage`, `midnight_perimeter_intrusion`, `emergency_multi_zone`) |
-| `POST` | `/api/ingest` | Ingest and evaluate a custom paired telemetry + frame payload |
-| `GET` | `/api/frames` | Sub-50ms FTS5 search (`q`, `zone`, `alert_level`, `start_time`, `end_time`, `video_id`) |
-| `GET` | `/api/alerts` | List persisted security/safety alerts with recommendations |
-| `GET` | `/api/summary` | 1-sentence executive video summary + recommendations |
-| `POST` | `/api/ask` | Bounded follow-up Q&A (`question`, `max_steps`) with frame citations |
+Current status: **`18 passed`**, **`0` ruff errors**, **`0` mypy strict errors (`8` source files)**, **`0` console errors** across `1280x900` and `375x812` viewports.
 
----
+## Deployment
 
-## 1-Click Cloud Deployment (Live Public URL)
+- **Vercel**: `api/index.py` + `vercel.json` (`includeFiles: "backend/**"`) — run `npx vercel login && npx vercel --prod`.
+- **Render**: `render.yaml` Blueprint.
+- **Docker**: `Dockerfile`.
 
-- **Vercel (`vercel.json` + `api/index.py`)**:
-  ```bash
-  npx vercel --prod
-  ```
-- **Render (`render.yaml`)**: Push repo to GitHub and connect as a Render Blueprint or Python Web Service (`PYTHONPATH=backend uvicorn app.main:app --host 0.0.0.0 --port $PORT`).
-- **Docker (`Dockerfile`)**:
-  ```bash
-  docker build -t flytbase-analyst .
-  docker run -p 8000:8000 flytbase-analyst
-  ```
+## Documentation & Submission Artifacts
 
----
+- Technical report: `REPORT.md`
+- 6-minute narration script: `docs/VOICEOVER-SCRIPT-6MIN.md`
+- Verification & submission checklist: `docs/03-VERIFICATION-AND-SUBMISSION.md`
+- Verified console screenshots: `docs/screenshots/01-midnight-dashboard.png` .. `04-mobile-responsive.png`
+- Session transcript: `prompts/SESSION-TRANSCRIPT.md`
 
 ## My AI Usage
 
-- **Workflow & Tooling**: Built iteratively using **Red -> Green -> Refactor** Test-Driven Development across 4 vertical slices (`SLICE-1` through `SLICE-4`), with Antigravity AI assisting on schema scaffolding, FTS5 query tuning, responsive SVG/CSS dashboard construction, and documentation synthesis.
-- **Human Verification & Overrides**: Every business rule (`BR-1..BR-7`), prompt-injection delimiter boundary, and FTS5 query behavior was verified against automated `pytest` tests (`13/13` passing), `ruff`, `mypy --strict`, and live `uvicorn` HTTP smoke tests. All AI-assisted commits carry `Co-authored-by:` trailers, and key design prompts/revisions are archived in `prompts/SESSION-TRANSCRIPT.md`.
+Built iteratively with Antigravity AI across TDD vertical slices (`SLICE-1..SLICE-5`), audited live against `https://flytbase.com/` for visual minimalism, hardened with real `OpenCV` + `LangGraph`/`LangChain` tests, and archived in `prompts/SESSION-TRANSCRIPT.md`.
