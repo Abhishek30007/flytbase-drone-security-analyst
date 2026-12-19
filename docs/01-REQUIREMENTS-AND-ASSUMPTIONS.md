@@ -30,4 +30,4 @@
 ## 3. Explicit Assumptions & Design Choices
 
 - **Dataset Choice**: Built-in curated multi-scenario simulated drone patrol datasets (Day Patrol, Midnight Perimeter Intrusion, High-Traffic Delivery Garage) + custom scenario uploader so reviewers can test live without uploading heavy MP4s, alongside optional OpenCV/Gemini multimodal frame-captioning adapter when an API key is provided.
-- **Hybrid Inference Design**: Deterministic rule engine handles latency-critical perimeter rules (`00:00–05:00` loitering, fence breach, repeat entry counts) with zero hallucination, while LangGraph/Gemini agent layer synthesizes cross-frame situational awareness, recommendations, 1-sentence summary, and Q&A.
+- **Hybrid Inference Design**: Deterministic rule engine handles latency-critical perimeter rules (`00:00–05:00` loitering, fence breach, repeat entry counts) with zero hallucination, while an explicit step-bounded Python state machine (`max_steps=4`) + optional Gemini Flash synthesis (with deterministic offline fallback) synthesizes cross-frame situational awareness, recommendations, 1-sentence summary, and Q&A.
