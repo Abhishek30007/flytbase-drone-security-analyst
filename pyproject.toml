@@ -1,7 +1,10 @@
 [project]
 name = "flytbase-drone-security-analyst"
-version = "1.0.0"
-description = "FlytBase Agentic AI Drone Security Analyst — Telemetry & Frame Indexer, Hybrid Safety Engine, and Analyst Dashboard"
+version = "2.0.0"
+description = "Autonomous Drone Security Analyst with OpenCV, LangGraph, LangChain, FastAPI, and SQLite FTS5"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Abhishek Kumar", email = "abhishekkumarsaw414@gmail.com" }]
 requires-python = ">=3.11"
 
 [tool.pytest.ini_options]
